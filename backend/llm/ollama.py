@@ -41,7 +41,19 @@ class OllamaProvider(LLMProvider):
             return []
         if resp.status_code != 200:
             return []
-        return [m.get("name", "") for m in (resp.json().get("models") or []) if m.get("name")]
+        try:
+            payload = resp.json()
+        except ValueError:
+            logger.warning("Ollama returned malformed JSON from %s/api/tags", self.host)
+            return []
+        models = payload.get("models") if isinstance(payload, dict) else None
+        if not isinstance(models, list):
+            return []
+        return [
+            m.get("name", "")
+            for m in models
+            if isinstance(m, dict) and m.get("name")
+        ]
 
     async def _resolve_model(self) -> str:
         if self.model:
@@ -83,7 +95,20 @@ class OllamaProvider(LLMProvider):
         if resp.status_code != 200:
             raise LLMError(f"Ollama error ({resp.status_code}) using model '{model}': {resp.text}")
 
-        text = (resp.json().get("response") or "").strip()
+        # A 200 with a non-JSON or unexpected body is a protocol failure, not a
+        # completion: map it to LLMError so the caller can degrade gracefully.
+        try:
+            payload = resp.json()
+        except ValueError:
+            raise LLMError(
+                f"Ollama returned a malformed JSON response for model '{model}'."
+            ) from None
+        if not isinstance(payload, dict):
+            raise LLMError(
+                f"Ollama returned an unexpected response payload for model '{model}'."
+            )
+
+        text = str(payload.get("response") or "").strip()
         if not text:
             raise LLMError(f"Ollama returned an empty completion for model '{model}'.")
 

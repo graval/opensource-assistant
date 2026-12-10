@@ -20,7 +20,7 @@ from .insights import (
     parse_github_url,
     select_easy_issue,
 )
-from .llm import LLMError, LLMProviderFactory, normalize_model_name
+from .llm import LLMError, LLMProvider, LLMProviderFactory, normalize_model_name
 from .models import RepoRequest
 from .prompting import PROMPT_VERSION, build_prompt
 from .repository import AnalysisRepository, BYPASS, HIT, MISS
@@ -56,10 +56,17 @@ class AnalysisService:
     # ----------------------------------------------------------------- public
     async def analyze(self, request: RepoRequest) -> dict:
         owner, repo = parse_github_url(request.repo_url)
-        # The cache key records the requested/default model; the provider may
-        # resolve a different installed model, which is persisted separately as
-        # ``resolved_model`` (and surfaced as ``model_used``).
-        model = normalize_model_name(request.model) or self.llm_factory.default_model()
+        requested_model = normalize_model_name(request.model)
+        # A blank model means "auto": the provider decides (Ollama probes the
+        # installed models, Gemini falls back to GEMINI_MODEL). The cache key
+        # therefore records the explicitly requested model, the configured
+        # default, or a backend-scoped "auto" marker. It is derived from the
+        # factory, not the provider instance, so it stays stable across runs.
+        # The model that actually generated the summary is persisted separately
+        # as ``resolved_model``.
+        default_model = normalize_model_name(self.llm_factory.default_model())
+        model = requested_model or default_model or f"auto-{self.llm_factory.backend()}"
+        provider = self.llm_factory.create(requested_model or None)
         level = "expert" if request.expert else "entry"
 
         credential = await resolve_credential_async(request.github_token)
@@ -107,7 +114,7 @@ class AnalysisService:
             contributing_text=contributing.get("content", ""),
         )
 
-        summary, summary_status, model_used = await self._generate(prompt, model)
+        summary, summary_status, model_used = await self._generate(prompt, provider, model)
 
         conventions = detect_branching_and_conventions(
             readme.get("content", ""),
@@ -179,18 +186,18 @@ class AnalysisService:
         return self._as_cached(backfill_analysis(data, owner, repo))
 
     # ---------------------------------------------------------------- private
-    async def _generate(self, prompt: str, model: str) -> tuple:
+    async def _generate(
+        self, prompt: str, provider: LLMProvider, fallback_model: str
+    ) -> tuple:
         """Return ``(summary, status, model_used)``; never raises for outages."""
-
-        provider = self.llm_factory.create(model)
 
         try:
             summary = await provider.generate(prompt)
         except LLMError as exc:
-            logger.warning("LLM generation failed with %s: %s", model, exc)
-            return str(exc), SUMMARY_UNAVAILABLE, model
+            logger.warning("LLM generation failed with %s: %s", provider.name, exc)
+            return str(exc), SUMMARY_UNAVAILABLE, fallback_model
 
-        return summary, SUMMARY_OK, provider.model or model
+        return summary, SUMMARY_OK, provider.model or fallback_model
 
     @staticmethod
     def _as_cached(data: dict) -> dict:

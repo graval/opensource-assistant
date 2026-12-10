@@ -12,11 +12,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -59,12 +59,20 @@ class AnalysisRepository:
 
     # ------------------------------------------------------------------ paths
     @staticmethod
-    def _slug(value: str) -> str:
-        cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "-", str(value or "")).strip("-.")
-        return cleaned or "unknown"
+    def _encode_component(value: str) -> str:
+        """Injective, filesystem-safe encoding for one cache-key component.
+
+        Slugging with a regex is lossy: ``foo/bar`` and ``foo-bar`` would map to
+        the same filename, so one model could overwrite or read another model's
+        entry. Percent-encoding is reversible and leaves only characters that
+        are legal in Windows filenames. GitHub owner/repo names use a safe
+        subset, so their encoding is unchanged and legacy files still match.
+        """
+
+        return quote(str(value or ""), safe="") or "unknown"
 
     def repo_prefix(self, owner: str, repo: str) -> str:
-        return f"{self._slug(owner)}_{self._slug(repo)}"
+        return f"{self._encode_component(owner)}_{self._encode_component(repo)}"
 
     def path_for(
         self, owner: str, repo: str, model: str, level: str, prompt_version: str
@@ -72,9 +80,9 @@ class AnalysisRepository:
         filename = "__".join(
             (
                 self.repo_prefix(owner, repo),
-                self._slug(model),
-                self._slug(level),
-                self._slug(prompt_version),
+                self._encode_component(model),
+                self._encode_component(level),
+                self._encode_component(prompt_version),
             )
         )
         return os.path.join(self.data_dir, f"{filename}.json")

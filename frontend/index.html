@@ -397,8 +397,6 @@
                     <div class="relative">
                         <select id="modelSelect" class="appearance-none bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-1.5 pr-8 text-xs font-mono font-semibold focus:ring-2 focus:ring-indigo-500 outline-none transition cursor-pointer shadow-xs">
                             <option value="" selected>Auto-detect (backend default)</option>
-                            <option value="gemma4:12b">gemma4:12b</option>
-                            <option value="llama3.2:1b">llama3.2:1b</option>
                         </select>
                         <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-500 dark:text-slate-400">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
@@ -938,20 +936,55 @@ if (tokenInput) {
 const modelSelect = document.getElementById('modelSelect');
 const navModelName = document.getElementById('navModelName');
 
-if (modelSelect) {
-    const savedModel = localStorage.getItem('oss_model');
-    if (savedModel !== null && ['', 'gemma4:12b', 'llama3.2:1b'].includes(savedModel)) {
-        modelSelect.value = savedModel;
-    }
-    if (navModelName) {
+function updateNavModel() {
+    if (navModelName && modelSelect) {
         navModelName.textContent = modelSelect.value || 'auto';
     }
+}
+
+async function loadBackendConfig() {
+    if (!modelSelect) {
+        return;
+    }
+    try {
+        const resp = await fetch(`${apiBase}/config`);
+        if (!resp.ok) {
+            return;
+        }
+        const config = await resp.json();
+        const options = Array.isArray(config.model_options) ? config.model_options : [];
+        const backend = config.llm_backend || 'backend';
+
+        // Rebuild the list so backend-specific presets are never offered to a
+        // different backend (Ollama model names are not valid Gemini models).
+        modelSelect.innerHTML = '';
+        const auto = document.createElement('option');
+        auto.value = '';
+        auto.textContent = `Auto-detect (${backend} default)`;
+        modelSelect.appendChild(auto);
+        options.forEach((name) => {
+            const option = document.createElement('option');
+            option.value = name;
+            option.textContent = name;
+            modelSelect.appendChild(option);
+        });
+
+        const savedModel = localStorage.getItem('oss_model') || '';
+        const allowed = ['', ...options];
+        modelSelect.value = allowed.includes(savedModel) ? savedModel : '';
+    } catch (e) {
+        // Keep the safe auto-detect default when /config is unavailable.
+    } finally {
+        updateNavModel();
+    }
+}
+
+if (modelSelect) {
     modelSelect.addEventListener('change', () => {
         localStorage.setItem('oss_model', modelSelect.value);
-        if (navModelName) {
-            navModelName.textContent = modelSelect.value || 'auto';
-        }
+        updateNavModel();
     });
+    loadBackendConfig();
 }
 
 // Quick Try Chips

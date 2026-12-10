@@ -12,10 +12,17 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Optional
 
-DEFAULT_MODEL = "gemma4:12b"
+# Unset means "auto": the Ollama provider probes `/api/tags` and picks an
+# installed model using MODEL_PREFERENCES instead of failing on a model that is
+# not installed.
+DEFAULT_MODEL = ""
 
 # Order in which auto-detection prefers locally installed Ollama models.
 MODEL_PREFERENCES = ("gemma4:12b", "gemma", "llama3.2:1b", "llama3.2")
+
+# Concrete model names offered in the UI when the Ollama backend is active.
+# (MODEL_PREFERENCES includes substring preferences that are not model names.)
+MODEL_OPTIONS = ("gemma4:12b", "llama3.2:1b", "llama3.2:3b")
 
 # Local development origins only. The frontend is served by this same app, so
 # the UI is same-origin; the localhost entries exist for dev servers and the
@@ -54,6 +61,7 @@ class Settings:
     cache_ttl_seconds: int = 86400
     allowed_origin_regex: str = DEFAULT_ALLOWED_ORIGIN_REGEX
     model_preferences: tuple = field(default=MODEL_PREFERENCES)
+    model_options: tuple = field(default=MODEL_OPTIONS)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -64,7 +72,7 @@ class Settings:
         return cls(
             data_dir=data_dir,
             ollama_host=os.getenv("OLLAMA_HOST", "http://localhost:11434"),
-            default_model=os.getenv("OLLAMA_MODEL", DEFAULT_MODEL),
+            default_model=(os.getenv("OLLAMA_MODEL") or "").strip(),
             llm_backend=(os.getenv("LLM_BACKEND") or "ollama").strip().lower(),
             gemini_api_key=(os.getenv("GEMINI_API_KEY") or "").strip() or None,
             gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.0-flash"),

@@ -119,7 +119,7 @@ You can customize the application using environment variables:
 | :--- | :--- | :--- |
 | `PORT` | `8001` | Port on which the FastAPI application and UI will listen |
 | `OLLAMA_HOST` | `http://localhost:11434` | URL of your local Ollama instance |
-| `OLLAMA_MODEL` | `gemma4:12b` | Target Ollama model name (auto-detects if unset) |
+| `OLLAMA_MODEL` | *unset* (auto-detect) | Target Ollama model; when unset, an installed model is chosen from `MODEL_PREFERENCES` |
 | `LLM_BACKEND` | `ollama` | Active provider: `ollama` (local) or `gemini` |
 | `GEMINI_API_KEY` | *unset* | Required only when `LLM_BACKEND=gemini` |
 | `LLM_TIMEOUT_SECONDS` | `60` | Per-request inference timeout (raise it for large models) |
@@ -129,7 +129,7 @@ You can customize the application using environment variables:
 | `ALLOWED_ORIGIN_REGEX` | `localhost`/`127.0.0.1` | Regex of browser origins allowed to call the API |
 | `GITHUB_TOKEN` | *Auto-detected* | Optional GitHub token to unlock 5,000 requests/hr (auto-detected via Git Credential Manager or entered in UI) |
 
-The UI's model dropdown defaults to **Auto-detect**, so no model is sent and the backend uses the active backend's default: `OLLAMA_MODEL` for Ollama, `GEMINI_MODEL` for Gemini.
+The UI's model dropdown defaults to **Auto-detect**, so no model is sent. Ollama then probes the installed models and picks one using `MODEL_PREFERENCES` (or uses `OLLAMA_MODEL` when set); Gemini uses `GEMINI_MODEL`. The dropdown is populated from `GET /config`, so Ollama model names are never offered to a Gemini deployment.
 
 ---
 
@@ -139,11 +139,12 @@ The UI's model dropdown defaults to **Auto-detect**, so no model is sent and the
 | :--- | :--- | :--- |
 | `GET` | `/` | Web UI (served via FastAPI static files) |
 | `GET` | `/health` | Health check endpoint returning `{"status": "ok"}` |
+| `GET` | `/config` | Read-only backend info (`llm_backend`, `default_model`, `model_options`) used to populate the model dropdown |
 | `GET` | `/github/rate-limit` | Checks active rate limit and authentication status |
 | `POST` | `/analyze` | Analyze a repository (`{"repo_url": "https://github.com/owner/repo", "expert": false, "model": "llama3.2:1b", "github_token": "optional", "refresh": false}`) |
 | `GET` | `/analyze/{owner}/{repo}` | Retrieve the newest cached analysis, backfilled to the current schema |
 
-**Cache semantics.** An analysis is only reused when all of the following hold: the same `(owner, repo, model, experience level)` key, the same prompt version, an age below `CACHE_TTL_SECONDS`, and an unchanged upstream `pushed_at`. Otherwise it is regenerated and the response reports why via `cache_status` (`hit`, `miss`, `expired`, `upstream-changed`, `bypass`). `expert` no longer doubles as a cache bypass; send `"refresh": true` (or tick **Force Refresh** in the UI) for that.
+**Cache semantics.** An analysis is only reused when all of the following hold: the same `(owner, repo, model, experience level)` key, the same prompt version, an age below `CACHE_TTL_SECONDS`, and an unchanged upstream `pushed_at`. A request without a model uses a backend-scoped `auto-<backend>` key. Cache filenames percent-encode each key component, so distinct model names cannot collide. Otherwise the analysis is regenerated and the response reports why via `cache_status` (`hit`, `miss`, `expired`, `upstream-changed`, `bypass`). `expert` no longer doubles as a cache bypass; send `"refresh": true` (or tick **Force Refresh** in the UI) for that.
 
 Responses also include `cached`, `summary_status` (`ok` or `unavailable`) and a `cache` block with the cache-key model (`model`), the model that actually generated the summary (`resolved_model`, mirrored by `model_used`), the prompt version and the source upstream state. Entries that lack a recorded upstream state are treated as invalid when the current state is known. Failed LLM runs are never cached, so a provider outage does not poison later requests.
 

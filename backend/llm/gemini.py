@@ -52,10 +52,30 @@ class GeminiProvider(LLMProvider):
         if resp.status_code != 200:
             raise LLMError(f"Gemini error ({resp.status_code}): {resp.text}")
 
-        candidates = (resp.json() or {}).get("candidates") or []
+        try:
+            payload = resp.json()
+        except ValueError:
+            raise LLMError(
+                f"Gemini returned a malformed JSON response for model '{self.model}'."
+            ) from None
+        if not isinstance(payload, dict):
+            raise LLMError(
+                f"Gemini returned an unexpected response payload for model '{self.model}'."
+            )
+
+        candidates = payload.get("candidates")
+        if not isinstance(candidates, list):
+            candidates = []
+
+        text = ""
         try:
             parts = candidates[0]["content"]["parts"]
-            text = "".join(part.get("text", "") for part in parts).strip()
+            if isinstance(parts, list):
+                text = "".join(
+                    str(part.get("text") or "")
+                    for part in parts
+                    if isinstance(part, dict)
+                ).strip()
         except (IndexError, KeyError, TypeError):
             text = ""
 

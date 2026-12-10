@@ -69,6 +69,24 @@ async def test_ollama_empty_completion_becomes_llm_error():
         await provider.generate("prompt")
 
 
+async def test_ollama_malformed_json_becomes_llm_error():
+    def handler(request):
+        return httpx.Response(200, text="<html>proxy error</html>")
+
+    provider = OllamaProvider(host="http://ollama.test", model="fake:1b", transport=transport(handler))
+    with pytest.raises(LLMError) as excinfo:
+        await provider.generate("prompt")
+    assert "malformed" in str(excinfo.value)
+
+
+async def test_ollama_malformed_tags_response_is_ignored():
+    def handler(request):
+        return httpx.Response(200, text="not json")
+
+    provider = OllamaProvider(host="http://ollama.test", model="", transport=transport(handler))
+    assert await provider.installed_models() == []
+
+
 async def test_ollama_auto_detects_installed_model():
     seen = {}
 
@@ -116,6 +134,28 @@ async def test_gemini_error_status_becomes_llm_error():
         await provider.generate("prompt")
 
 
+async def test_gemini_malformed_json_becomes_llm_error():
+    def handler(request):
+        return httpx.Response(200, text="not json")
+
+    provider = GeminiProvider(api_key="key-123", transport=transport(handler))
+    with pytest.raises(LLMError) as excinfo:
+        await provider.generate("prompt")
+    assert "malformed" in str(excinfo.value)
+
+
+async def test_gemini_unexpected_parts_shape_becomes_llm_error():
+    def handler(request):
+        return httpx.Response(
+            200, json={"candidates": [{"content": {"parts": ["not-an-object"]}}]}
+        )
+
+    provider = GeminiProvider(api_key="key-123", transport=transport(handler))
+    with pytest.raises(LLMError) as excinfo:
+        await provider.generate("prompt")
+    assert "empty completion" in str(excinfo.value)
+
+
 # ---------------------------------------------------------------------- factory
 def test_factory_defaults_to_ollama():
     provider = LLMProviderFactory(settings()).create("fake:1b")
@@ -159,6 +199,14 @@ def test_factory_rejects_unknown_backend():
 def test_factory_uses_configured_default_model():
     provider = LLMProviderFactory(settings(default_model="llama3.2:1b")).create()
     assert provider.model == "llama3.2:1b"
+
+
+def test_factory_keeps_blank_ollama_model_for_auto_detection():
+    """An unset OLLAMA_MODEL must stay empty so the provider probes /api/tags."""
+
+    provider = LLMProviderFactory(settings(default_model="")).create()
+    assert isinstance(provider, OllamaProvider)
+    assert provider.model == ""
 
 
 @pytest.mark.parametrize(

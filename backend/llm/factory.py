@@ -32,6 +32,11 @@ class LLMProviderFactory:
             return normalize_model_name(self.settings.gemini_model)
         return normalize_model_name(self.settings.default_model)
 
+    def backend(self) -> str:
+        """Identifier of the active backend (``ollama`` or ``gemini``)."""
+
+        return self._backend()
+
     def create(self, model: Optional[str] = None) -> LLMProvider:
         backend = self._backend()
         requested = normalize_model_name(model) or self.default_model()

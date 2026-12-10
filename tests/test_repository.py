@@ -76,7 +76,17 @@ def test_cache_path_is_filesystem_safe(tmp_path):
     assert ":" not in filename, "colons are invalid on Windows filesystems"
     assert "/" not in filename
     assert filename.endswith(".json")
-    assert "gemma4-12b" in filename
+    assert "gemma4%3A12b" in filename
+
+
+def test_distinct_models_never_share_a_cache_path(tmp_path):
+    """Slugging was lossy: `foo/bar` and `foo-bar` used to collide."""
+
+    repo = make_repo(tmp_path)
+    first = repo.path_for("octocat", "Hello-World", "foo/bar", "entry", "v1")
+    second = repo.path_for("octocat", "Hello-World", "foo-bar", "entry", "v1")
+
+    assert first != second
 
 
 def test_cache_key_separates_model_level_and_version(tmp_path):

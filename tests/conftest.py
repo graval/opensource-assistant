@@ -21,6 +21,7 @@ from backend.app import (
     get_llm_factory,
     get_repository,
 )
+from backend.config import Settings, get_settings
 from backend.github_client import GitHubClient
 from backend.llm.base import LLMError, LLMProvider
 from backend.repository import AnalysisRepository
@@ -130,13 +131,16 @@ class FakeProvider(LLMProvider):
 
 
 class FakeLLMFactory:
-    def __init__(self, provider: FakeProvider, default: str = "fake-default:1b") -> None:
+    def __init__(self, provider: FakeProvider, default: str = "") -> None:
         self.provider = provider
         self.default = default
         self.requested_models: list = []
 
     def default_model(self) -> str:
         return self.default
+
+    def backend(self) -> str:
+        return "fake"
 
     def create(self, model: Optional[str] = None) -> FakeProvider:
         self.requested_models.append(model)
@@ -176,7 +180,12 @@ def repository(tmp_path) -> AnalysisRepository:
 
 
 @pytest.fixture
-async def client(fake_github, llm, repository):
+async def client(fake_github, llm, repository, tmp_path):
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        data_dir=str(tmp_path / "data"),
+        llm_backend="ollama",
+        default_model="",
+    )
     app.dependency_overrides[get_github_client_factory] = lambda: (
         lambda token=None: GitHubClient(token=token, transport=fake_github.transport)
     )

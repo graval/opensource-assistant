@@ -67,7 +67,7 @@ flowchart TD
     - **Expandable Document Viewers** for `CONTRIBUTING.md` and `README.md` with upstream GitHub links.
 
 ### 2.2 FastAPI Server Layer (`backend/`)
-- **Single Process Hosting**: Serves both RESTful JSON endpoints (`/analyze`, `/github/rate-limit`, `/health`) and mounts `frontend/` statically at `/` for frictionless zero-configuration setup.
+- **Single Process Hosting**: Serves both RESTful JSON endpoints (`/analyze`, `/github/rate-limit`, `/health`, `/config`) and mounts `frontend/` statically at `/` for frictionless zero-configuration setup.
 - **Module Layout**: `app.py` holds only dependency wiring and routes; behaviour lives in single-purpose modules (`github_client.py`, `insights.py`, `prompting.py`, `repository.py`, `analysis_service.py`) and is injected through `Depends(...)`.
 - **Auto-Discovery & Diagnostics**:
   - Automatically pings Ollama (`/api/tags`) and selects the best available lightweight model when no model is requested.
@@ -91,13 +91,13 @@ Rather than feeding raw, unparsed documents to the LLM, the backend analyzes rep
 These helpers are pure functions in `backend/insights.py`, so they are unit tested without network access.
 
 ### 2.5 LLM Provider Layer
-- `backend/llm/base.py` defines the `LLMProvider` contract: `async generate(prompt) -> str`, raising `LLMError` on outage, timeout, empty completion or misconfiguration. Returning an error string is not allowed, so failures cannot be mistaken for a summary or cached.
-- `backend/llm/ollama.py` talks to Ollama at `http://localhost:11434` (100% local inference).
-- `backend/llm/gemini.py` offers an opt-in hosted alternative (`LLM_BACKEND=gemini`).
-- `backend/llm/factory.py` is the only place that knows which backend is active, so adding a provider does not touch routes.
+- `backend/llm/base.py` defines the `LLMProvider` contract: `async generate(prompt) -> str`, raising `LLMError` on outage, timeout, empty completion, misconfiguration, or a malformed success payload. Returning an error string is not allowed, so failures cannot be mistaken for a summary or cached.
+- `backend/llm/ollama.py` talks to Ollama at `http://localhost:11434` (100% local inference). When no model is requested it probes `/api/tags` and selects an installed model using `MODEL_PREFERENCES`.
+- `backend/llm/gemini.py` offers an opt-in hosted alternative (`LLM_BACKEND=gemini`). Both providers validate the decoded JSON shape and map protocol errors to `LLMError`.
+- `backend/llm/factory.py` is the only place that knows which backend is active, so adding a provider does not touch routes. It also exposes the active backend and its default model to `/config`, which the UI uses to offer only compatible model names.
 
 ### 2.6 Persistence Layer (`data/`)
-- Caches analyses as `data/{owner}_{repo}__{model}__{level}__{prompt_version}.json` (slugs are filesystem-safe on Windows).
+- Caches analyses as `data/{owner}_{repo}__{model}__{level}__{prompt_version}.json`. Each key component is percent-encoded, so distinct model names cannot collide on one filename (and the result stays legal on Windows). A request without a model is keyed as `auto-<backend>`.
 - Every entry stores provenance: generation timestamp, prompt version, the cache-key model, the model that actually ran (`resolved_model`), and the upstream `pushed_at` it was built from.
 - An entry is served only if it is unexpired (`CACHE_TTL_SECONDS`, default 24h), matches the prompt version and cache key, and the upstream repository has not moved on. Each request makes one cheap metadata call to revalidate.
 - Legacy `{owner}_{repo}.json` files still load through `GET /analyze/{owner}/{repo}` (schema backfill) but are never reused for new analyses because they carry no provenance.
@@ -125,7 +125,7 @@ sequenceDiagram
     API->>GH: GET /repos/{owner}/{repo} (metadata + pushed_at)
     GH-->>API: Repository metadata
 
-    API->>Disk: Look up (owner, repo, model, level, prompt version)
+    API->>Disk: Look up (owner, repo, model|auto-<backend>, level, prompt version)
     alt Valid, unexpired and upstream unchanged
         Disk-->>API: Cached analysis with provenance
         API-->>UI: 200 OK { cached: true, cache_status: "hit" }
@@ -136,7 +136,7 @@ sequenceDiagram
         end
         GH-->>API: Raw metadata, markdown files, issue objects
 
-        API->>API: Extract conventions, build versioned prompt
+        API->>API: Extract conventions, build versioned prompt (fenced, escaped)
         API->>LLM: generate(prompt)
         LLM-->>API: Summary, or LLMError on outage/timeout
 
@@ -169,5 +169,5 @@ The architecture follows SOLID standards to ensure maintainability and long-term
 2. **Local Inference**: Code analysis and LLM summarization happen entirely on the developer's machine through Ollama; no proprietary repository source is transmitted to third-party AI APIs unless `LLM_BACKEND=gemini` is explicitly configured.
 3. **Data Hygiene**: The `data/` directory caching analysis artifacts is excluded in `.gitignore` to prevent committing repository cache dumps or telemetry.
 4. **Restricted CORS**: Only localhost origins may call the API by default, so an arbitrary website (or a sandboxed page claiming the `null` origin) cannot POST a user's GitHub token to the local server. The UI is same-origin because FastAPI serves it; deployments override `ALLOWED_ORIGIN_REGEX` deliberately.
-5. **Prompt Injection Defense**: README, CONTRIBUTING and issue text are fenced in tagged blocks and explicitly labelled as untrusted data in the prompt.
+5. **Prompt Injection Defense**: README, CONTRIBUTING, license, issue text and repository metadata are fenced in tagged blocks and explicitly labelled as untrusted data. Closing tags that appear inside those documents are neutralised, so repository text cannot end its fence and inject instructions.
 6. **No Cache Poisoning**: LLM failures are returned with `summary_status: "unavailable"` and are never persisted, so an outage cannot poison later analyses.

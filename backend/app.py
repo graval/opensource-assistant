@@ -39,8 +39,9 @@ settings = get_settings()
 
 app = FastAPI(title="OSS Contributor Assistant", version="1.1.0")
 
-# Local-only origins by default: the served UI, `file://` pages, and any
-# localhost dev port. Override with ALLOWED_ORIGIN_REGEX when deploying.
+# Local-only origins by default: the served UI and any localhost dev port. The
+# UI is same-origin because this app serves it. Override with
+# ALLOWED_ORIGIN_REGEX when deploying.
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=settings.allowed_origin_regex,
@@ -144,6 +145,21 @@ async def github_rate_limit(
 @app.get("/health")
 async def health() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/config")
+async def public_config(config: Settings = Depends(get_settings)) -> dict:
+    """Read-only backend info so the UI only offers models the backend accepts."""
+
+    backend = (config.llm_backend or "ollama").strip().lower()
+    factory = LLMProviderFactory(config)
+    return {
+        "llm_backend": backend,
+        "default_model": factory.default_model(),
+        "model_options": (
+            list(config.model_options) if backend in ("ollama", "local") else []
+        ),
+    }
 
 
 FRONTEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "frontend"))
