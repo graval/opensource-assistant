@@ -375,11 +375,18 @@
 
             <!-- Mode Selection & Inference Model Dropdown -->
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                <label class="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                    <input type="checkbox" id="expertMode" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-700 dark:bg-slate-800">
-                    <span class="font-semibold">Expert Mode</span>
-                    <span class="text-xs text-slate-500 dark:text-slate-400">(detailed architectural deep-dive)</span>
-                </label>
+                <div class="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
+                    <label class="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                        <input type="checkbox" id="expertMode" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-700 dark:bg-slate-800">
+                        <span class="font-semibold">Expert Mode</span>
+                        <span class="text-xs text-slate-500 dark:text-slate-400">(detailed architectural deep-dive)</span>
+                    </label>
+                    <label class="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer select-none" title="Ignore the local cache and re-run the analysis">
+                        <input type="checkbox" id="refreshMode" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-700 dark:bg-slate-800">
+                        <span class="font-semibold">Force Refresh</span>
+                        <span class="text-xs text-slate-500 dark:text-slate-400">(bypass cache)</span>
+                    </label>
+                </div>
 
                 <!-- Inference Model Dropdown -->
                 <div class="flex items-center gap-2">
@@ -390,7 +397,7 @@
                     <div class="relative">
                         <select id="modelSelect" class="appearance-none bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-1.5 pr-8 text-xs font-mono font-semibold focus:ring-2 focus:ring-indigo-500 outline-none transition cursor-pointer shadow-xs">
                             <option value="gemma4:12b" selected>gemma4:12b (Default)</option>
-                            <option value="llama3.2:1b">llma3.2:1b</option>
+                            <option value="llama3.2:1b">llama3.2:1b</option>
                         </select>
                         <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-500 dark:text-slate-400">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
@@ -1025,6 +1032,7 @@ form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const url = document.getElementById('repoUrl').value.trim();
     const expert = document.getElementById('expertMode').checked;
+    const refresh = document.getElementById('refreshMode')?.checked || false;
     const model = (modelSelect ? modelSelect.value : 'gemma4:12b');
     const token = (tokenInput ? tokenInput.value.trim() : '') || localStorage.getItem('github_token') || undefined;
 
@@ -1038,7 +1046,7 @@ form.addEventListener('submit', async (e) => {
         const resp = await fetch(`${apiBase}/analyze`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ repo_url: url, expert: expert, github_token: token, model: model })
+            body: JSON.stringify({ repo_url: url, expert: expert, github_token: token, model: model, refresh: refresh })
         });
 
         if (!resp.ok) {
@@ -1082,7 +1090,8 @@ function renderResult(data) {
 
     // Last Fetched Date, Time & Commit
     const lastFetched = data.last_fetched?.formatted || (data.last_fetched?.iso ? new Date(data.last_fetched.iso).toLocaleString() : 'Just now');
-    document.getElementById('resultLastFetched').textContent = lastFetched;
+    const cachedLabel = data.cached ? ' (cached)' : '';
+    document.getElementById('resultLastFetched').textContent = lastFetched + cachedLabel;
 
     const commit = data.latest_commit || {};
     const commitSha = commit.short_sha || (commit.sha ? commit.sha.substring(0, 7) : 'N/A');

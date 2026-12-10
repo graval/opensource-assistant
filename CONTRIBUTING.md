@@ -13,7 +13,7 @@ We are committed to providing a friendly, safe, and welcoming environment for ev
 ## Quick Start Development Setup
 
 ### 1. Prerequisites
-- **Python 3.8+**
+- **Python 3.9+**
 - **Git**
 - **Ollama** installed and running locally ([Download Ollama](https://ollama.com/download))
 
@@ -51,6 +51,13 @@ python app.py
 ```
 Open your browser to **[http://localhost:8001](http://localhost:8001)**. The web UI and backend API will both be live and ready for testing!
 
+### 6. Run the Test Suite
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+The tests run fully offline (GitHub and the LLM are faked), so you do not need a token, network access or Ollama to work on the backend.
+
 ---
 
 ## How to Contribute
@@ -78,6 +85,7 @@ Open your browser to **[http://localhost:8001](http://localhost:8001)**. The web
 ### 4. Pull Request Checklist
 Before submitting your PR:
 - [ ] Code runs locally without errors.
+- [ ] `pytest` passes (90+ offline tests, no token or Ollama required).
 - [ ] Both `/health` and `/analyze` endpoints function correctly.
 - [ ] No temporary files or caches (`data/*.json`, `.env`) are staged.
 - [ ] Relevant documentation or comments have been updated.

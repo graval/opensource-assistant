@@ -25,9 +25,11 @@ Paste any public GitHub repository URL, and the assistant fetches the repository
 - **Automated Repo Analysis**: Fetches repository metadata, README, LICENSE, and open issues via the GitHub API.
 - **AI-Powered Contributor Guidance**: Uses a local LLM via Ollama to generate actionable advice tailored to your experience level (entry-level or expert).
 - **First Issue Recommendations**: Identifies issues with labels like `good first issue`, `beginner`, or `help wanted`.
-- **Offline Caching**: Results are stored as structured JSON in the `data/` directory for fast re-access.
+- **Provenance-Aware Caching**: Analyses are stored as structured JSON in `data/` and revalidated on every request: entries expire after a TTL, are invalidated when the upstream repository changes, and only ever report the model that actually generated them.
+- **Swappable LLM Backends**: Ollama runs locally by default; set `LLM_BACKEND=gemini` to use Gemini instead. Routes are provider-agnostic.
 - **Single-Server Deployment**: FastAPI automatically mounts and serves the Tailwind CSS web interface at the root URL.
 - **Dynamic Model Selection**: Auto-detects installed Ollama models (`llama3.2:1b`, `llama3.2:3b`, etc.) with intelligent fallback.
+- **Test Suite**: 90+ offline tests covering the API contract, cache semantics, provider error mapping and failure modes.
 
 ---
 
@@ -41,18 +43,20 @@ Paste any public GitHub repository URL, and the assistant fetches the repository
                            │ HTTP POST /analyze
                            ▼
 ┌────────────────────────────────────────────────────────┐
-│               FastAPI Server (backend/app.py)          │
-│  ├── StaticFiles (mounts frontend)                     │
-│  ├── GitHub Ingestion (httpx async client)             │
-│  ├── Context Synthesizer & Prompt Builder              │
-│  └── Dynamic Ollama LLM Client                         │
+│               FastAPI App (backend/app.py)             │
+│  ├── Routes + Depends() wiring / static mount          │
+│  ├── AnalysisService (orchestration)                   │
+│  ├── GitHubClient adapter + credential manager         │
+│  ├── Insights + versioned prompt builder               │
+│  └── LLMProviderFactory (Ollama default, Gemini opt-in)│
 └──────────────┬───────────────────────────┬─────────────┘
                │                           │
                ▼                           ▼
-┌──────────────────────────┐  ┌──────────────────────────┐
-│   Ollama Local Runtime   │  │   Cached File Storage    │
-│   (llama3.2:1b / 3b)     │  │   data/<owner>_<repo>.json│
-└──────────────────────────┘  └──────────────────────────┘
+┌──────────────────────────┐  ┌────────────────────────────────┐
+│   LLM Runtime            │  │   Cache (TTL + revalidation)   │
+│   Ollama by default      │  │   data/<owner>_<repo>__<model> │
+│   Gemini via LLM_BACKEND │  │   __<level>__<prompt>.json     │
+└──────────────────────────┘  └────────────────────────────────┘
 ```
 
 The codebase is structured following **SOLID principles** and standard design patterns to facilitate autonomous agentic and human development. For complete system sequence diagrams, authentication hierarchy flows, and component breakdown, read the **[Architecture Documentation (docs/ARCHITECTURE.md)](./docs/ARCHITECTURE.md)** and see [`AGENTS.md`](./AGENTS.md).
@@ -61,7 +65,7 @@ The codebase is structured following **SOLID principles** and standard design pa
 
 ## Prerequisites
 
-- [Python 3.8+](https://www.python.org/downloads/)
+- [Python 3.9+](https://www.python.org/downloads/)
 - [Ollama](https://ollama.com/download) installed and running locally
 - Internet connection (for GitHub API queries and initial model download)
 
@@ -115,7 +119,14 @@ You can customize the application using environment variables:
 | :--- | :--- | :--- |
 | `PORT` | `8001` | Port on which the FastAPI application and UI will listen |
 | `OLLAMA_HOST` | `http://localhost:11434` | URL of your local Ollama instance |
-| `OLLAMA_MODEL` | `llama3.2:1b` | Target Ollama model name (auto-detects if unset) |
+| `OLLAMA_MODEL` | `gemma4:12b` | Target Ollama model name (auto-detects if unset) |
+| `LLM_BACKEND` | `ollama` | Active provider: `ollama` (local) or `gemini` |
+| `GEMINI_API_KEY` | *unset* | Required only when `LLM_BACKEND=gemini` |
+| `LLM_TIMEOUT_SECONDS` | `60` | Per-request inference timeout (raise it for large models) |
+| `GITHUB_TIMEOUT_SECONDS` | `25` | GitHub REST API request timeout |
+| `CACHE_TTL_SECONDS` | `86400` | Maximum age of a cached analysis; `0` disables expiry |
+| `DATA_DIR` | `./data` | Directory holding cached analysis JSON files |
+| `ALLOWED_ORIGIN_REGEX` | `localhost`/`127.0.0.1` | Regex of browser origins allowed to call the API |
 | `GITHUB_TOKEN` | *Auto-detected* | Optional GitHub token to unlock 5,000 requests/hr (auto-detected via Git Credential Manager or entered in UI) |
 
 ---
@@ -127,8 +138,12 @@ You can customize the application using environment variables:
 | `GET` | `/` | Web UI (served via FastAPI static files) |
 | `GET` | `/health` | Health check endpoint returning `{"status": "ok"}` |
 | `GET` | `/github/rate-limit` | Checks active rate limit and authentication status |
-| `POST` | `/analyze` | Analyze a repository (`{"repo_url": "https://github.com/owner/repo", "expert": false, "github_token": "optional"}`) |
-| `GET` | `/analyze/{owner}/{repo}` | Retrieve cached JSON analysis for a previously analyzed repository |
+| `POST` | `/analyze` | Analyze a repository (`{"repo_url": "https://github.com/owner/repo", "expert": false, "model": "llama3.2:1b", "github_token": "optional", "refresh": false}`) |
+| `GET` | `/analyze/{owner}/{repo}` | Retrieve the newest cached analysis, backfilled to the current schema |
+
+**Cache semantics.** An analysis is only reused when all of the following hold: the same `(owner, repo, model, experience level)` key, the same prompt version, an age below `CACHE_TTL_SECONDS`, and an unchanged upstream `pushed_at`. Otherwise it is regenerated and the response reports why via `cache_status` (`hit`, `miss`, `expired`, `upstream-changed`, `bypass`). `expert` no longer doubles as a cache bypass; send `"refresh": true` (or tick **Force Refresh** in the UI) for that.
+
+Responses also include `cached`, `summary_status` (`ok` or `unavailable`) and a `cache` block with the generation model, prompt version and source upstream state. Failed LLM runs are never cached, so a provider outage does not poison later requests.
 
 ---
 
@@ -137,23 +152,55 @@ You can customize the application using environment variables:
 ```
 opensource-assistant/
 ├── backend/
-│   └── app.py            # FastAPI server, GitHub fetching, Ollama integration, static mount
+│   ├── app.py               # FastAPI wiring: dependencies, routes, static mount
+│   ├── analysis_service.py  # Orchestrates one analysis run
+│   ├── config.py            # Environment-backed settings
+│   ├── credentials.py       # Token discovery (env / Git Credential Manager)
+│   ├── github_client.py     # GitHub REST adapter (framework agnostic)
+│   ├── insights.py          # Conventions, AI policy, issue selection (pure)
+│   ├── models.py            # Request schema
+│   ├── prompting.py         # Versioned prompt builder
+│   ├── repository.py        # TTL + revalidating JSON cache
+│   └── llm/
+│       ├── base.py          # LLMProvider interface + LLMError
+│       ├── factory.py       # Backend selection (Ollama / Gemini)
+│       ├── ollama.py
+│       └── gemini.py
 ├── frontend/
-│   └── index.html        # Responsive web interface with Tailwind CSS and Marked.js
+│   └── index.html           # Responsive web interface with Tailwind CSS and Marked.js
+├── tests/
+│   ├── conftest.py          # Fake GitHub API + fake LLM provider
+│   ├── test_api.py          # Contract, cache behaviour, failure modes
+│   ├── test_repository.py   # Cache keying, TTL, revalidation
+│   ├── test_insights.py     # URL parsing, conventions, policies, issues
+│   └── test_llm_providers.py# Provider error mapping and factory
 ├── docs/
-│   ├── ARCHITECTURE.md   # Deep architectural specification, sequence diagrams, & SOLID design
-│   └── images/           # UI screenshots for documentation
+│   ├── ARCHITECTURE.md      # Architectural specification, sequence diagrams, & SOLID design
+│   └── images/              # UI screenshots for documentation
 ├── data/
-│   ├── .gitkeep          # Directory placeholder (cached JSON ignored by git)
-│   └── ...               # Persisted analysis results (e.g. octocat_Hello-World.json)
-├── ARCHITECTURE.md       # Root architecture entry point
-├── AGENTS.md             # Autonomous development guide & SOLID principles documentation
-├── CONTRIBUTING.md       # Contribution guidelines, workflow, and PR checklist
-├── LICENSE               # MIT License
-├── README.md             # Project documentation and setup guide
-├── requirements.txt      # Python dependencies
-└── .gitignore            # Git exclusion rules ensuring only code is tracked
+│   ├── .gitkeep             # Directory placeholder (cached JSON ignored by git)
+│   └── ...                  # Persisted analysis results
+├── ARCHITECTURE.md          # Root architecture entry point
+├── AGENTS.md                # Autonomous development guide & SOLID principles documentation
+├── CONTRIBUTING.md          # Contribution guidelines, workflow, and PR checklist
+├── LICENSE                  # MIT License
+├── README.md                # Project documentation and setup guide
+├── pytest.ini               # Test configuration
+├── requirements.txt         # Runtime dependencies
+├── requirements-dev.txt     # Runtime + test dependencies
+└── .gitignore               # Git exclusion rules ensuring only code is tracked
 ```
+
+---
+
+## Testing
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The suite runs fully offline: GitHub is replaced with an `httpx.MockTransport` and the LLM with an in-memory provider, so no token, network or Ollama instance is needed. It covers the response contract, cache hits/expiry/upstream invalidation, provider outages and rate-limit/404 mapping.
 
 ---
 

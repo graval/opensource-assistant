@@ -1,0 +1,218 @@
+"""Unit tests for the cache repository: keying, TTL and revalidation."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta, timezone
+
+from backend.repository import (
+    EXPIRED,
+    HIT,
+    INVALID,
+    MISS,
+    UPSTREAM_CHANGED,
+    AnalysisRepository,
+)
+
+PROMPT_VERSION = "v-test"
+
+
+def make_repo(tmp_path, ttl_seconds: int = 3600) -> AnalysisRepository:
+    return AnalysisRepository(str(tmp_path / "data"), ttl_seconds=ttl_seconds)
+
+
+def entry(generated_at=None, pushed_at="2026-01-01T00:00:00Z", **cache_overrides) -> dict:
+    if isinstance(generated_at, str):
+        stamp = generated_at
+    else:
+        stamp = (generated_at or datetime.now(timezone.utc)).isoformat()
+    cache = {
+        "schema_version": 2,
+        "model": "model-a",
+        "level": "entry",
+        "prompt_version": PROMPT_VERSION,
+        "generated_at": stamp,
+        "ttl_seconds": 3600,
+        "source_pushed_at": pushed_at,
+        "expires_at": None,
+    }
+    cache.update(cache_overrides)
+    return {
+        "repo": {"full_name": "octocat/Hello-World"},
+        "summary": "hello",
+        "last_fetched": {"iso": stamp, "formatted": "now"},
+        "cache": cache,
+    }
+
+
+def write(repo: AnalysisRepository, payload: dict, name: str | None = None) -> str:
+    path = os.path.join(
+        repo.data_dir,
+        name or f"{repo.repo_prefix('octocat', 'Hello-World')}__model-a__entry__{PROMPT_VERSION}.json",
+    )
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle)
+    return path
+
+
+def load(repo: AnalysisRepository, **kwargs):
+    params = {
+        "model": "model-a",
+        "level": "entry",
+        "prompt_version": PROMPT_VERSION,
+        "upstream_pushed_at": "2026-01-01T00:00:00Z",
+    }
+    params.update(kwargs)
+    return repo.load("octocat", "Hello-World", **params)
+
+
+# ----------------------------------------------------------------------- paths
+def test_cache_path_is_filesystem_safe(tmp_path):
+    repo = make_repo(tmp_path)
+    path = repo.path_for("octocat", "Hello-World", "gemma4:12b", "entry", "2026-12-v1")
+
+    filename = os.path.basename(path)
+    assert ":" not in filename, "colons are invalid on Windows filesystems"
+    assert "/" not in filename
+    assert filename.endswith(".json")
+    assert "gemma4-12b" in filename
+
+
+def test_cache_key_separates_model_level_and_version(tmp_path):
+    repo = make_repo(tmp_path)
+    paths = {
+        repo.path_for("o", "r", "m1", "entry", "v1"),
+        repo.path_for("o", "r", "m2", "entry", "v1"),
+        repo.path_for("o", "r", "m1", "expert", "v1"),
+        repo.path_for("o", "r", "m1", "entry", "v2"),
+    }
+    assert len(paths) == 4
+
+
+# ------------------------------------------------------------------ validation
+def test_missing_entry_is_a_miss(tmp_path):
+    repo = make_repo(tmp_path)
+    result = load(repo)
+    assert result.status == MISS
+    assert result.data is None
+
+
+def test_fresh_entry_is_a_hit(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry())
+    result = load(repo)
+    assert result.status == HIT
+    assert result.data["summary"] == "hello"
+
+
+def test_expired_entry_is_rejected(tmp_path):
+    repo = make_repo(tmp_path, ttl_seconds=60)
+    write(repo, entry(generated_at=datetime.now(timezone.utc) - timedelta(hours=2)))
+    assert load(repo).status == EXPIRED
+
+
+def test_ttl_zero_disables_expiry(tmp_path):
+    repo = make_repo(tmp_path, ttl_seconds=0)
+    write(repo, entry(generated_at=datetime.now(timezone.utc) - timedelta(days=400)))
+    assert load(repo).status == HIT
+
+
+def test_upstream_change_is_rejected(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry(pushed_at="2026-01-01T00:00:00Z"))
+    result = load(repo, upstream_pushed_at="2026-03-03T00:00:00Z")
+    assert result.status == UPSTREAM_CHANGED
+
+
+def test_missing_upstream_state_does_not_invalidate(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry())
+    assert load(repo, upstream_pushed_at=None).status == HIT
+
+
+def test_prompt_version_mismatch_is_invalid(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry(prompt_version="old-version"))
+    assert load(repo).status == INVALID
+
+
+def test_schema_mismatch_is_invalid(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry(schema_version=1))
+    assert load(repo).status == INVALID
+
+
+def test_unparseable_timestamp_is_invalid(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry(generated_at="not-a-date"))
+    assert load(repo).status == INVALID
+
+
+def test_corrupt_file_is_ignored(tmp_path):
+    repo = make_repo(tmp_path)
+    path = repo.path_for("octocat", "Hello-World", "model-a", "entry", PROMPT_VERSION)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("{not json")
+    assert load(repo).status == MISS
+
+
+# ---------------------------------------------------------------------- writes
+def test_save_stamps_provenance(tmp_path):
+    repo = make_repo(tmp_path)
+    saved = repo.save(
+        "octocat",
+        "Hello-World",
+        {"summary": "hi"},
+        model="model-a",
+        level="entry",
+        prompt_version=PROMPT_VERSION,
+        source_pushed_at="2026-01-01T00:00:00Z",
+    )
+
+    assert saved["cache"]["model"] == "model-a"
+    assert saved["cache"]["prompt_version"] == PROMPT_VERSION
+    assert saved["cache"]["source_pushed_at"] == "2026-01-01T00:00:00Z"
+    assert load(repo).status == HIT
+
+
+def test_save_leaves_no_temporary_files(tmp_path):
+    repo = make_repo(tmp_path)
+    repo.save(
+        "octocat",
+        "Hello-World",
+        {"summary": "hi"},
+        model="model-a",
+        level="entry",
+        prompt_version=PROMPT_VERSION,
+    )
+    assert [name for name in os.listdir(repo.data_dir) if name.endswith(".tmp")] == []
+
+
+# --------------------------------------------------------------------- lookups
+def test_find_latest_prefers_newest_entry(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry(generated_at=datetime.now(timezone.utc) - timedelta(days=1)))
+    write(
+        repo,
+        entry(generated_at=datetime.now(timezone.utc), model="model-b"),
+        name="octocat_Hello-World__model-b__entry__v-test.json",
+    )
+
+    latest = repo.find_latest("octocat", "Hello-World")
+    assert latest["cache"]["model"] == "model-b"
+
+
+def test_find_latest_ignores_unrelated_repositories(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry(), name="other_repo__model-a__entry__v-test.json")
+    assert repo.find_latest("octocat", "Hello-World") is None
+
+
+def test_delete_removes_every_variant(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry())
+    write(repo, entry(model="model-b"), name="octocat_Hello-World__model-b__entry__v-test.json")
+
+    assert repo.delete("octocat", "Hello-World") == 2
+    assert repo.find_latest("octocat", "Hello-World") is None
