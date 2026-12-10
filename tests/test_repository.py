@@ -131,6 +131,14 @@ def test_missing_upstream_state_does_not_invalidate(tmp_path):
     assert load(repo, upstream_pushed_at=None).status == HIT
 
 
+def test_entry_without_recorded_upstream_state_is_invalid(tmp_path):
+    """A v2 entry with no source_pushed_at cannot prove it is current."""
+
+    repo = make_repo(tmp_path)
+    write(repo, entry(source_pushed_at=None))
+    assert load(repo).status == INVALID
+
+
 def test_prompt_version_mismatch_is_invalid(tmp_path):
     repo = make_repo(tmp_path)
     write(repo, entry(prompt_version="old-version"))
@@ -165,12 +173,14 @@ def test_save_stamps_provenance(tmp_path):
         "Hello-World",
         {"summary": "hi"},
         model="model-a",
+        resolved_model="model-a-quantised",
         level="entry",
         prompt_version=PROMPT_VERSION,
         source_pushed_at="2026-01-01T00:00:00Z",
     )
 
     assert saved["cache"]["model"] == "model-a"
+    assert saved["cache"]["resolved_model"] == "model-a-quantised"
     assert saved["cache"]["prompt_version"] == PROMPT_VERSION
     assert saved["cache"]["source_pushed_at"] == "2026-01-01T00:00:00Z"
     assert load(repo).status == HIT

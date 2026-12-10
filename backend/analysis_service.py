@@ -56,7 +56,10 @@ class AnalysisService:
     # ----------------------------------------------------------------- public
     async def analyze(self, request: RepoRequest) -> dict:
         owner, repo = parse_github_url(request.repo_url)
-        model = normalize_model_name(request.model or self.settings.default_model)
+        # The cache key records the requested/default model; the provider may
+        # resolve a different installed model, which is persisted separately as
+        # ``resolved_model`` (and surfaced as ``model_used``).
+        model = normalize_model_name(request.model) or self.llm_factory.default_model()
         level = "expert" if request.expert else "entry"
 
         credential = await resolve_credential_async(request.github_token)
@@ -159,6 +162,7 @@ class AnalysisService:
                 repo,
                 result,
                 model=model,
+                resolved_model=model_used,
                 level=level,
                 prompt_version=PROMPT_VERSION,
                 source_pushed_at=upstream_pushed_at,

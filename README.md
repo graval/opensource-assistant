@@ -129,6 +129,8 @@ You can customize the application using environment variables:
 | `ALLOWED_ORIGIN_REGEX` | `localhost`/`127.0.0.1` | Regex of browser origins allowed to call the API |
 | `GITHUB_TOKEN` | *Auto-detected* | Optional GitHub token to unlock 5,000 requests/hr (auto-detected via Git Credential Manager or entered in UI) |
 
+The UI's model dropdown defaults to **Auto-detect**, so no model is sent and the backend uses the active backend's default: `OLLAMA_MODEL` for Ollama, `GEMINI_MODEL` for Gemini.
+
 ---
 
 ## API Endpoints
@@ -143,7 +145,7 @@ You can customize the application using environment variables:
 
 **Cache semantics.** An analysis is only reused when all of the following hold: the same `(owner, repo, model, experience level)` key, the same prompt version, an age below `CACHE_TTL_SECONDS`, and an unchanged upstream `pushed_at`. Otherwise it is regenerated and the response reports why via `cache_status` (`hit`, `miss`, `expired`, `upstream-changed`, `bypass`). `expert` no longer doubles as a cache bypass; send `"refresh": true` (or tick **Force Refresh** in the UI) for that.
 
-Responses also include `cached`, `summary_status` (`ok` or `unavailable`) and a `cache` block with the generation model, prompt version and source upstream state. Failed LLM runs are never cached, so a provider outage does not poison later requests.
+Responses also include `cached`, `summary_status` (`ok` or `unavailable`) and a `cache` block with the cache-key model (`model`), the model that actually generated the summary (`resolved_model`, mirrored by `model_used`), the prompt version and the source upstream state. Entries that lack a recorded upstream state are treated as invalid when the current state is known. Failed LLM runs are never cached, so a provider outage does not poison later requests.
 
 ---
 

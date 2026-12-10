@@ -17,7 +17,7 @@ def cache_files(repository) -> list:
 
 
 # ----------------------------------------------------------------- happy path
-async def test_analyze_returns_full_contract(client, fake_github, provider):
+async def test_analyze_returns_full_contract(client, fake_github, provider, llm):
     resp = await client.post("/analyze", json=analyze_body())
 
     assert resp.status_code == 200
@@ -48,6 +48,8 @@ async def test_analyze_returns_full_contract(client, fake_github, provider):
     assert data["latest_commit"]["short_sha"] == "abc1234"
     assert data["readme"]["content"].startswith("# Hello World")
     assert data["cache"]["prompt_version"]
+    assert data["cache"]["model"] == llm.default
+    assert data["cache"]["resolved_model"] == provider.resolved_model
     assert len(provider.prompts) == 1
 
 
@@ -58,6 +60,10 @@ async def test_prompt_treats_repository_text_as_untrusted(client, provider):
     assert "<readme>" in prompt and "</readme>" in prompt
     assert "untrusted" in prompt.lower()
     assert "pytest" in prompt
+    # Repository-controlled metadata is fenced too, not left in instructions.
+    assert "<repo_metadata>" in prompt and "</repo_metadata>" in prompt
+    metadata = prompt.split("<repo_metadata>", 1)[1].split("</repo_metadata>", 1)[0]
+    assert "description: My first repository on GitHub!" in metadata
 
 
 # --------------------------------------------------------------- cache behaviour
@@ -296,4 +302,11 @@ async def test_cors_allows_local_origins(client):
 
 async def test_cors_blocks_foreign_origins(client):
     resp = await client.get("/health", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in resp.headers
+
+
+async def test_cors_blocks_null_origin(client):
+    """`null` is claimable by any local file or sandboxed page."""
+
+    resp = await client.get("/health", headers={"Origin": "null"})
     assert "access-control-allow-origin" not in resp.headers

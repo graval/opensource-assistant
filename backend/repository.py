@@ -138,8 +138,13 @@ class AnalysisRepository:
             return CacheLookup(None, EXPIRED)
 
         cached_pushed_at = cache.get("source_pushed_at")
-        if upstream_pushed_at and cached_pushed_at and upstream_pushed_at != cached_pushed_at:
-            return CacheLookup(None, UPSTREAM_CHANGED)
+        if upstream_pushed_at:
+            # Without a recorded upstream state we cannot prove the entry is
+            # current, so it must not be served as a hit.
+            if not cached_pushed_at:
+                return CacheLookup(None, INVALID)
+            if cached_pushed_at != upstream_pushed_at:
+                return CacheLookup(None, UPSTREAM_CHANGED)
 
         return CacheLookup(data, HIT)
 
@@ -173,12 +178,16 @@ class AnalysisRepository:
         level: str,
         prompt_version: str,
         source_pushed_at: Optional[str] = None,
+        resolved_model: Optional[str] = None,
     ) -> dict:
         now = datetime.now(timezone.utc)
         data = dict(result)
         data["cache"] = {
             "schema_version": CACHE_SCHEMA_VERSION,
+            # ``model`` is the cache-key model (what the caller asked for);
+            # ``resolved_model`` is what actually generated the summary.
             "model": model,
+            "resolved_model": resolved_model or model,
             "level": level,
             "prompt_version": prompt_version,
             "generated_at": now.isoformat(),

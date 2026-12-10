@@ -98,7 +98,7 @@ These helpers are pure functions in `backend/insights.py`, so they are unit test
 
 ### 2.6 Persistence Layer (`data/`)
 - Caches analyses as `data/{owner}_{repo}__{model}__{level}__{prompt_version}.json` (slugs are filesystem-safe on Windows).
-- Every entry stores provenance: generation timestamp, prompt version, the model that actually ran, and the upstream `pushed_at` it was built from.
+- Every entry stores provenance: generation timestamp, prompt version, the cache-key model, the model that actually ran (`resolved_model`), and the upstream `pushed_at` it was built from.
 - An entry is served only if it is unexpired (`CACHE_TTL_SECONDS`, default 24h), matches the prompt version and cache key, and the upstream repository has not moved on. Each request makes one cheap metadata call to revalidate.
 - Legacy `{owner}_{repo}.json` files still load through `GET /analyze/{owner}/{repo}` (schema backfill) but are never reused for new analyses because they carry no provenance.
 
@@ -168,6 +168,6 @@ The architecture follows SOLID standards to ensure maintainability and long-term
 1. **Zero Credential Storage**: GitHub tokens provided in the UI or retrieved from the Git Credential Manager are used in-memory for the duration of the request and are never written to disk or logged.
 2. **Local Inference**: Code analysis and LLM summarization happen entirely on the developer's machine through Ollama; no proprietary repository source is transmitted to third-party AI APIs unless `LLM_BACKEND=gemini` is explicitly configured.
 3. **Data Hygiene**: The `data/` directory caching analysis artifacts is excluded in `.gitignore` to prevent committing repository cache dumps or telemetry.
-4. **Restricted CORS**: Only localhost origins (and `file://` pages) may call the API by default, so an arbitrary website cannot POST a user's GitHub token to the local server. Deployments override this with `ALLOWED_ORIGIN_REGEX`.
+4. **Restricted CORS**: Only localhost origins may call the API by default, so an arbitrary website (or a sandboxed page claiming the `null` origin) cannot POST a user's GitHub token to the local server. The UI is same-origin because FastAPI serves it; deployments override `ALLOWED_ORIGIN_REGEX` deliberately.
 5. **Prompt Injection Defense**: README, CONTRIBUTING and issue text are fenced in tagged blocks and explicitly labelled as untrusted data in the prompt.
 6. **No Cache Poisoning**: LLM failures are returned with `summary_status: "unavailable"` and are never persisted, so an outage cannot poison later analyses.

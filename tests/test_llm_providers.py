@@ -128,6 +128,29 @@ def test_factory_builds_gemini_backend():
     assert isinstance(provider, GeminiProvider)
 
 
+def test_factory_uses_gemini_default_model_for_gemini_backend():
+    """OLLAMA_MODEL must not leak into a Gemini deployment."""
+
+    config = settings(
+        llm_backend="gemini",
+        gemini_api_key="k",
+        default_model="gemma4:12b",
+        gemini_model="gemini-2.0-flash",
+    )
+    factory = LLMProviderFactory(config)
+
+    assert factory.default_model() == "gemini-2.0-flash"
+    assert factory.create().model == "gemini-2.0-flash"
+
+
+def test_factory_uses_ollama_default_model_for_ollama_backend():
+    config = settings(default_model="llama3.2:3b")
+    factory = LLMProviderFactory(config)
+
+    assert factory.default_model() == "llama3.2:3b"
+    assert factory.create().model == "llama3.2:3b"
+
+
 def test_factory_rejects_unknown_backend():
     with pytest.raises(ValueError):
         LLMProviderFactory(settings(llm_backend="carrier-pigeon")).create()

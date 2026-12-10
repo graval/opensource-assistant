@@ -130,9 +130,13 @@ class FakeProvider(LLMProvider):
 
 
 class FakeLLMFactory:
-    def __init__(self, provider: FakeProvider) -> None:
+    def __init__(self, provider: FakeProvider, default: str = "fake-default:1b") -> None:
         self.provider = provider
+        self.default = default
         self.requested_models: list = []
+
+    def default_model(self) -> str:
+        return self.default
 
     def create(self, model: Optional[str] = None) -> FakeProvider:
         self.requested_models.append(model)

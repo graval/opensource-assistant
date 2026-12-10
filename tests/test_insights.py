@@ -111,7 +111,15 @@ def test_guide_contains_six_steps_and_uses_conventions():
     assert len(guide) == 6
     assert guide[1]["title"] == "Branch off 'develop'"
     assert "fix/42-crash" in guide[1]["code"]
-    assert guide[5]["code"] == "git push origin fix"
+    # A concrete detected branch must be pushed in full, not truncated at "/".
+    assert guide[5]["code"] == "git push origin fix/42-crash"
+
+
+def test_guide_push_uses_placeholder_for_branch_patterns():
+    conventions = detect_branching_and_conventions("", "Use fix/<issue-number>-<short>.", "main")
+    guide = generate_custom_guide(conventions, "main", "octocat/Hello-World")
+
+    assert guide[5]["code"] == "git push origin <your-branch>"
 
 
 # --------------------------------------------------------------------- AI policy

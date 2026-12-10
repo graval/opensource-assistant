@@ -17,11 +17,12 @@ DEFAULT_MODEL = "gemma4:12b"
 # Order in which auto-detection prefers locally installed Ollama models.
 MODEL_PREFERENCES = ("gemma4:12b", "gemma", "llama3.2:1b", "llama3.2")
 
-# Local development origins. Browsers send "null" for file:// pages, which the
-# frontend still supports when opened straight from disk.
-DEFAULT_ALLOWED_ORIGIN_REGEX = (
-    r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$|^null$"
-)
+# Local development origins only. The frontend is served by this same app, so
+# the UI is same-origin; the localhost entries exist for dev servers and the
+# `file://`-free workflow. Override with ALLOWED_ORIGIN_REGEX if you serve the
+# frontend from somewhere else. Deliberately excludes the `null` origin, which
+# any local file or sandboxed page can claim.
+DEFAULT_ALLOWED_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 
 
 def _env_float(name: str, default: float) -> float:

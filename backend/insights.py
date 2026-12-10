@@ -169,7 +169,9 @@ def generate_custom_guide(conventions: dict, default_branch: str, repo_full_name
 
     repo_short = repo_full_name.split("/")[-1] if "/" in repo_full_name else repo_full_name
     has_real_test_cmd = test_cmd not in ("Run project test suite", "project test suite")
-    branch_prefix = branch_pat.split("/")[0] if "/" in branch_pat else "fix-branch"
+    # A detected concrete branch (e.g. "feature/login-page") can be pushed as-is;
+    # a pattern with placeholders must not be truncated to its first segment.
+    push_branch = "<your-branch>" if "<" in branch_pat else branch_pat
 
     return [
         {
@@ -229,7 +231,7 @@ def generate_custom_guide(conventions: dict, default_branch: str, repo_full_name
                 "Engage constructively with maintainers, address review feedback promptly, push "
                 "updates to your PR branch, and ensure CI passes."
             ),
-            "code": f"git push origin {branch_prefix}",
+            "code": f"git push origin {push_branch}",
             "code_label": "Push branch",
         },
     ]

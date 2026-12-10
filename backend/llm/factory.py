@@ -18,14 +18,28 @@ class LLMProviderFactory:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
+    def _backend(self) -> str:
+        return (self.settings.llm_backend or "ollama").strip().lower()
+
+    def default_model(self) -> str:
+        """Default model for the *active* backend.
+
+        Ollama and Gemini model names are not interchangeable, so a Gemini
+        deployment must not inherit ``OLLAMA_MODEL`` (and vice versa).
+        """
+
+        if self._backend() == "gemini":
+            return normalize_model_name(self.settings.gemini_model)
+        return normalize_model_name(self.settings.default_model)
+
     def create(self, model: Optional[str] = None) -> LLMProvider:
-        backend = (self.settings.llm_backend or "ollama").strip().lower()
-        requested = normalize_model_name(model or self.settings.default_model)
+        backend = self._backend()
+        requested = normalize_model_name(model) or self.default_model()
 
         if backend == "gemini":
             return GeminiProvider(
                 api_key=self.settings.gemini_api_key,
-                model=requested or self.settings.gemini_model,
+                model=requested,
                 timeout=self.settings.llm_timeout,
             )
 
