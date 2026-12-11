@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from backend.repository import (
     EXPIRED,
@@ -46,7 +47,7 @@ def entry(generated_at=None, pushed_at="2026-01-01T00:00:00Z", **cache_overrides
     }
 
 
-def write(repo: AnalysisRepository, payload: dict, name: str | None = None) -> str:
+def write(repo: AnalysisRepository, payload: dict, name: Optional[str] = None) -> str:
     path = os.path.join(
         repo.data_dir,
         name or f"{repo.repo_prefix('octocat', 'Hello-World')}__model-a__entry__{PROMPT_VERSION}.json",

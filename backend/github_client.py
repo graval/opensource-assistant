@@ -58,6 +58,19 @@ def _decode_content(payload: Any) -> str:
         return ""
 
 
+def _is_optional_failure(exc: Exception) -> bool:
+    """Whether a supporting-document failure may be treated as "absent".
+
+    Only a missing resource (404) or a transport error is genuinely optional.
+    Rate limits and other API errors must surface, otherwise an analysis built
+    from incomplete signals could be cached as if it were complete.
+    """
+
+    if isinstance(exc, GitHubAPIError):
+        return exc.status_code == 404
+    return isinstance(exc, httpx.HTTPError)
+
+
 class GitHubClient:
     """Thin async wrapper around the GitHub REST endpoints the app needs."""
 
@@ -127,6 +140,8 @@ class GitHubClient:
         try:
             data = await self.get(f"repos/{owner}/{repo}/readme")
         except (GitHubAPIError, httpx.HTTPError) as exc:
+            if not _is_optional_failure(exc):
+                raise
             logger.info("README unavailable for %s/%s: %s", owner, repo, exc)
             return {"content": "", "html_url": fallback_url}
         return {
@@ -144,6 +159,8 @@ class GitHubClient:
             try:
                 data = await self.get(f"repos/{owner}/{repo}/contents/{path}")
             except (GitHubAPIError, httpx.HTTPError) as exc:
+                if not _is_optional_failure(exc):
+                    raise
                 logger.debug("CONTRIBUTING candidate %s missing: %s", path, exc)
                 continue
             content = _decode_content(data)
@@ -158,6 +175,8 @@ class GitHubClient:
         try:
             data = await self.get(f"repos/{owner}/{repo}/license")
         except (GitHubAPIError, httpx.HTTPError) as exc:
+            if not _is_optional_failure(exc):
+                raise
             logger.info("License unavailable for %s/%s: %s", owner, repo, exc)
             return ""
         return _decode_content(data)
@@ -168,6 +187,8 @@ class GitHubClient:
                 f"repos/{owner}/{repo}/issues?state=open&per_page={per_page}"
             )
         except (GitHubAPIError, httpx.HTTPError) as exc:
+            if not _is_optional_failure(exc):
+                raise
             logger.info("Issues unavailable for %s/%s: %s", owner, repo, exc)
             return []
         if not isinstance(data, list):
@@ -197,6 +218,8 @@ class GitHubClient:
         try:
             data = await self.get(f"repos/{owner}/{repo}/commits?per_page=1")
         except (GitHubAPIError, httpx.HTTPError) as exc:
+            if not _is_optional_failure(exc):
+                raise
             logger.info("Latest commit unavailable for %s/%s: %s", owner, repo, exc)
             data = None
 

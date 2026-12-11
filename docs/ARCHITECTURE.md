@@ -100,6 +100,7 @@ These helpers are pure functions in `backend/insights.py`, so they are unit test
 - Caches analyses as `data/{owner}_{repo}__{model}__{level}__{prompt_version}.json`. Each key component is percent-encoded, so distinct model names cannot collide on one filename (and the result stays legal on Windows). A request without a model is keyed as `auto-<backend>`.
 - Every entry stores provenance: generation timestamp, prompt version, the cache-key model, the model that actually ran (`resolved_model`), and the upstream `pushed_at` it was built from.
 - An entry is served only if it is unexpired (`CACHE_TTL_SECONDS`, default 24h), matches the prompt version and cache key, and the upstream repository has not moved on. Each request makes one cheap metadata call to revalidate.
+- A rate-limited supporting request (README, CONTRIBUTING, license, issues, commits) surfaces as 429 and aborts the run, so an analysis built from partial signals is never generated or cached. Only a genuine 404 or transport failure degrades to an empty document.
 - Legacy `{owner}_{repo}.json` files still load through `GET /analyze/{owner}/{repo}` (schema backfill) but are never reused for new analyses because they carry no provenance.
 
 ---

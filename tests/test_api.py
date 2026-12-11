@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
+import pytest
 
 from backend.llm.base import LLMError
 from conftest import analyze_body
@@ -240,6 +241,34 @@ async def test_rate_limit_maps_to_429(client, fake_github):
     resp = await client.post("/analyze", json=analyze_body())
     assert resp.status_code == 429
     assert "rate limit" in resp.json()["detail"].lower()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/repos/octocat/Hello-World/readme",
+        "/repos/octocat/Hello-World/contents/CONTRIBUTING.md",
+        "/repos/octocat/Hello-World/license",
+        "/repos/octocat/Hello-World/issues",
+        "/repos/octocat/Hello-World/commits",
+    ],
+)
+async def test_ancillary_rate_limit_is_surfaced_not_cached(
+    client, fake_github, repository, path
+):
+    """A rate-limited supporting call must not yield a partial, cached analysis."""
+
+    fake_github.overrides[path] = httpx.Response(
+        403,
+        headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1767225600"},
+        json={"message": "API rate limit exceeded"},
+    )
+
+    resp = await client.post("/analyze", json=analyze_body())
+
+    assert resp.status_code == 429
+    assert "rate limit" in resp.json()["detail"].lower()
+    assert cache_files(repository) == []
 
 
 async def test_invalid_url_returns_400(client):
