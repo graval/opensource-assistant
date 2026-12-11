@@ -298,11 +298,49 @@ async def test_get_cached_returns_latest_analysis(client):
     resp = await client.get("/analyze/octocat/Hello-World")
     assert resp.status_code == 200
     assert resp.json()["cached"] is True
+    assert resp.json()["cache_status"] == "hit"
     assert resp.json()["summary"] == "FAKE SUMMARY"
 
 
 async def test_get_cached_unknown_repository_returns_404(client):
     resp = await client.get("/analyze/nobody/nothing")
+    assert resp.status_code == 404
+
+
+async def test_get_cached_rejects_an_expired_entry(client, repository):
+    """The GET path must apply TTL, not serve stale data as `cached: true`."""
+
+    await client.post("/analyze", json=analyze_body())
+
+    path = cache_files(repository)[0]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["cache"]["generated_at"] = (
+        datetime.now(timezone.utc) - timedelta(days=2)
+    ).isoformat()
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    resp = await client.get("/analyze/octocat/Hello-World")
+    assert resp.status_code == 404
+
+
+async def test_get_cached_rejects_an_upstream_changed_entry(client, fake_github):
+    await client.post("/analyze", json=analyze_body())
+
+    fake_github.repo["pushed_at"] = "2026-02-02T00:00:00Z"
+    resp = await client.get("/analyze/octocat/Hello-World")
+
+    assert resp.status_code == 404
+
+
+async def test_get_cached_rejects_an_entry_without_upstream_state(client, repository):
+    await client.post("/analyze", json=analyze_body())
+
+    path = cache_files(repository)[0]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["cache"]["source_pushed_at"] = None
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    resp = await client.get("/analyze/octocat/Hello-World")
     assert resp.status_code == 404
 
 
@@ -323,6 +361,8 @@ async def test_legacy_cache_is_backfilled_but_not_reused(client, repository, pro
 
     got = (await client.get("/analyze/octocat/Hello-World")).json()
     assert got["summary"] == "OLD SUMMARY"
+    # Pre-provenance files are disclosed rather than presented as current.
+    assert got["cache_status"] == "legacy"
     assert got["conventions"]["target_branch"] == "main"
     assert got["contribution_steps"]
     assert got["ai_policy"]["status"] == "Unknown"
@@ -356,6 +396,34 @@ async def test_rate_limit_endpoint(client):
     assert payload["authenticated"] is False
     assert payload["remaining"] == 4999
     assert payload["limit"] == 5000
+
+
+async def test_rate_limit_accepts_a_token_header_not_a_query_parameter(client, fake_github):
+    resp = await client.get(
+        "/github/rate-limit", headers={"x-github-token": "ghp_test1234567890"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["authenticated"] is True
+    # The token must never travel in the URL.
+    assert "token=" not in str(resp.request.url)
+    assert fake_github.requests[0]["headers"].get("authorization") == "Bearer ghp_test1234567890"
+
+
+async def test_rate_limit_token_query_parameter_is_rejected(client):
+    """A token in a query string would leak through logs and history."""
+
+    resp = await client.get("/github/rate-limit?token=ghp_test1234567890")
+    assert resp.status_code == 200
+    assert resp.json()["authenticated"] is False
+
+
+async def test_rate_limit_post_body_carries_the_token(client, fake_github):
+    resp = await client.post(
+        "/github/rate-limit", json={"github_token": "ghp_test1234567890"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["authenticated"] is True
+    assert fake_github.requests[0]["headers"].get("authorization") == "Bearer ghp_test1234567890"
 
 
 # ----------------------------------------------------------------------- CORS

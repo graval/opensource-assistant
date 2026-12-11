@@ -1053,8 +1053,11 @@ if (copyCommitShaBtn) {
 async function checkRateLimit() {
     try {
         const tok = (tokenInput ? tokenInput.value.trim() : '') || localStorage.getItem('github_token') || '';
-        const url = `${apiBase}/github/rate-limit` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
-        const r = await fetch(url);
+        // The token travels in a header, never in the URL: query strings end up
+        // in browser history, proxy logs and Referer headers.
+        const r = await fetch(`${apiBase}/github/rate-limit`, {
+            headers: tok ? { 'X-GitHub-Token': tok } : {}
+        });
         if (r.ok) {
             const data = await r.json();
             const badge = document.getElementById('rateLimitBadge');

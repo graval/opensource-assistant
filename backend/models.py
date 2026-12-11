@@ -14,3 +14,13 @@ class RepoRequest(BaseModel):
     model: Optional[str] = None
     # Explicit cache bypass. ``expert`` no longer doubles as a refresh flag.
     refresh: Optional[bool] = False
+
+
+class TokenRequest(BaseModel):
+    """Token submission for the rate-limit endpoint.
+
+    A body, not a query parameter: query strings end up in browser history,
+    proxy and access logs, monitoring tooling and ``Referer`` headers.
+    """
+
+    github_token: Optional[str] = None

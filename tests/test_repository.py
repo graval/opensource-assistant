@@ -11,6 +11,7 @@ from backend.repository import (
     EXPIRED,
     HIT,
     INVALID,
+    LEGACY,
     MISS,
     UPSTREAM_CHANGED,
     AnalysisRepository,
@@ -88,6 +89,26 @@ def test_distinct_models_never_share_a_cache_path(tmp_path):
     second = repo.path_for("octocat", "Hello-World", "foo-bar", "entry", "v1")
 
     assert first != second
+
+
+def test_underscore_is_not_a_shared_cache_separator(tmp_path):
+    """owner `a_b` + repo `c` must not collide with owner `a` + repo `b_c`."""
+
+    repo = make_repo(tmp_path)
+    first = repo.path_for("a_b", "c", "model-a", "entry", "v1")
+    second = repo.path_for("a", "b_c", "model-a", "entry", "v1")
+
+    assert first != second
+
+
+def test_repo_files_only_match_the_requested_repository(tmp_path):
+    repo = make_repo(tmp_path)
+    repo.save("a_b", "c", {"summary": "x"}, model="m", level="entry", prompt_version=PROMPT_VERSION)
+    repo.save("a", "b_c", {"summary": "y"}, model="m", level="entry", prompt_version=PROMPT_VERSION)
+
+    assert len(repo._repo_files("a_b", "c")) == 1
+    assert repo.find_latest("a_b", "c")["summary"] == "x"
+    assert repo.find_latest("a", "b_c")["summary"] == "y"
 
 
 def test_cache_key_separates_model_level_and_version(tmp_path):
@@ -228,6 +249,101 @@ def test_find_latest_ignores_unrelated_repositories(tmp_path):
     repo = make_repo(tmp_path)
     write(repo, entry(), name="other_repo__model-a__entry__v-test.json")
     assert repo.find_latest("octocat", "Hello-World") is None
+
+
+# ------------------------------------------------------------------- find_valid
+def test_find_valid_serves_a_current_entry(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry())
+
+    result = repo.find_valid(
+        "octocat", "Hello-World",
+        prompt_version=PROMPT_VERSION,
+        upstream_pushed_at="2026-01-01T00:00:00Z",
+    )
+
+    assert result.status == HIT
+    assert result.data["summary"] == "hello"
+
+
+def test_find_valid_rejects_an_expired_entry(tmp_path):
+    repo = make_repo(tmp_path, ttl_seconds=60)
+    write(repo, entry(generated_at=datetime.now(timezone.utc) - timedelta(hours=2)))
+
+    result = repo.find_valid("octocat", "Hello-World", prompt_version=PROMPT_VERSION)
+    assert result.status == MISS
+    assert result.data is None
+
+
+def test_find_valid_rejects_an_upstream_changed_entry(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry())
+
+    result = repo.find_valid(
+        "octocat", "Hello-World",
+        prompt_version=PROMPT_VERSION,
+        upstream_pushed_at="2026-03-03T00:00:00Z",
+    )
+    assert result.status == MISS
+
+
+def test_find_valid_rejects_an_entry_without_upstream_state(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry(source_pushed_at=None))
+
+    result = repo.find_valid(
+        "octocat", "Hello-World",
+        prompt_version=PROMPT_VERSION,
+        upstream_pushed_at="2026-01-01T00:00:00Z",
+    )
+    assert result.status == MISS
+
+
+def test_find_valid_rejects_a_stale_prompt_version(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, entry(prompt_version="old-version"))
+
+    assert repo.find_valid(
+        "octocat", "Hello-World", prompt_version=PROMPT_VERSION
+    ).status == MISS
+
+
+def test_find_valid_serves_a_recent_legacy_file_as_legacy(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, {"summary": "old", "last_fetched": {"iso": "", "formatted": "old"}},
+          name="octocat_Hello-World.json")
+
+    result = repo.find_valid("octocat", "Hello-World", prompt_version=PROMPT_VERSION)
+
+    assert result.status == LEGACY
+    assert result.data["summary"] == "old"
+
+
+def test_find_valid_rejects_an_expired_legacy_file(tmp_path):
+    repo = make_repo(tmp_path, ttl_seconds=60)
+    path = write(
+        repo,
+        {"summary": "old", "last_fetched": {"iso": "", "formatted": "old"}},
+        name="octocat_Hello-World.json",
+    )
+    # File age, not content, is the only freshness signal for a legacy file.
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()
+    os.utime(path, (stamp, stamp))
+
+    assert repo.find_valid(
+        "octocat", "Hello-World", prompt_version=PROMPT_VERSION
+    ).status == MISS
+
+
+def test_find_valid_prefers_current_entries_over_a_legacy_file(tmp_path):
+    repo = make_repo(tmp_path)
+    write(repo, {"summary": "legacy", "last_fetched": {"iso": "", "formatted": "old"}},
+          name="octocat_Hello-World.json")
+    write(repo, entry(generated_at=datetime.now(timezone.utc) - timedelta(minutes=1)))
+
+    result = repo.find_valid("octocat", "Hello-World", prompt_version=PROMPT_VERSION)
+    assert result.status == HIT
+    assert result.data["summary"] == "hello"
 
 
 def test_delete_removes_every_variant(tmp_path):

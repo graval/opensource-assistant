@@ -20,7 +20,7 @@ import logging
 from typing import Callable, Optional
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -30,10 +30,13 @@ from backend.config import Settings, get_settings
 from backend.credentials import resolve_credential_async
 from backend.github_client import GitHubAPIError, GitHubClient
 from backend.llm import LLMProviderFactory
-from backend.models import RepoRequest
+from backend.models import RepoRequest, TokenRequest
 from backend.repository import AnalysisRepository
 
 logger = logging.getLogger(__name__)
+
+# A token sent as a header never lands in URLs, history, logs or Referer.
+TOKEN_HEADER = "x-github-token"
 
 settings = get_settings()
 
@@ -117,8 +120,26 @@ async def get_cached(
 
 @app.get("/github/rate-limit")
 async def github_rate_limit(
-    token: Optional[str] = Query(default=None),
+    github_token: Optional[str] = Header(default=None, alias=TOKEN_HEADER),
     github_factory: Callable = Depends(get_github_client_factory),
+) -> dict:
+    return await _rate_limit_payload(github_token, github_factory)
+
+
+@app.post("/github/rate-limit")
+async def github_rate_limit_with_token(
+    payload: TokenRequest = Body(default=None),
+    github_factory: Callable = Depends(get_github_client_factory),
+) -> dict:
+    """Same quota check, for clients that prefer to send the token in a body."""
+
+    return await _rate_limit_payload(
+        payload.github_token if payload else None, github_factory
+    )
+
+
+async def _rate_limit_payload(
+    token: Optional[str], github_factory: Callable
 ) -> dict:
     credential = await resolve_credential_async(token)
     client = github_factory(credential.token)

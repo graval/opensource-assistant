@@ -29,7 +29,7 @@ Paste any public GitHub repository URL, and the assistant fetches the repository
 - **Swappable LLM Backends**: Ollama runs locally by default; set `LLM_BACKEND=gemini` to use Gemini instead. Routes are provider-agnostic.
 - **Single-Server Deployment**: FastAPI automatically mounts and serves the Tailwind CSS web interface at the root URL.
 - **Dynamic Model Selection**: Auto-detects installed Ollama models (`llama3.2:1b`, `llama3.2:3b`, etc.) with intelligent fallback.
-- **Test Suite**: 90+ offline tests covering the API contract, cache semantics, provider error mapping and failure modes.
+- **Test Suite**: 140+ offline tests covering the API contract, cache semantics, provider error mapping and failure modes.
 
 ---
 
@@ -140,11 +140,14 @@ The UI's model dropdown defaults to **Auto-detect**, so no model is sent. Ollama
 | `GET` | `/` | Web UI (served via FastAPI static files) |
 | `GET` | `/health` | Health check endpoint returning `{"status": "ok"}` |
 | `GET` | `/config` | Read-only backend info (`llm_backend`, `default_model`, `model_options`) used to populate the model dropdown |
-| `GET` | `/github/rate-limit` | Checks active rate limit and authentication status |
+| `GET` | `/github/rate-limit` | Checks active rate limit and authentication status. Send an optional token in the `X-GitHub-Token` header |
+| `POST` | `/github/rate-limit` | Same quota check, with the optional token in the JSON body (`{"github_token": "..."}`) |
 | `POST` | `/analyze` | Analyze a repository (`{"repo_url": "https://github.com/owner/repo", "expert": false, "model": "llama3.2:1b", "github_token": "optional", "refresh": false}`) |
 | `GET` | `/analyze/{owner}/{repo}` | Retrieve the newest cached analysis, backfilled to the current schema |
 
 **Cache semantics.** An analysis is only reused when all of the following hold: the same `(owner, repo, model, experience level)` key, the same prompt version, an age below `CACHE_TTL_SECONDS`, and an unchanged upstream `pushed_at`. A request without a model uses a backend-scoped `auto-<backend>` key. Cache filenames percent-encode each key component, so distinct model names cannot collide. Otherwise the analysis is regenerated and the response reports why via `cache_status` (`hit`, `miss`, `expired`, `upstream-changed`, `bypass`). `expert` no longer doubles as a cache bypass; send `"refresh": true` (or tick **Force Refresh** in the UI) for that.
+
+`GET /analyze/{owner}/{repo}` applies the same contract before serving: it revalidates the entry against the live repository metadata and returns `404` when it is expired, was produced by an older prompt version, or can no longer be tied to the current upstream commit. Pre-provenance files are still served for compatibility, but are reported with `cache_status: "legacy"` and only while their file age is inside the TTL.
 
 Responses also include `cached`, `summary_status` (`ok` or `unavailable`) and a `cache` block with the cache-key model (`model`), the model that actually generated the summary (`resolved_model`, mirrored by `model_used`), the prompt version and the source upstream state. Entries that lack a recorded upstream state are treated as invalid when the current state is known. Failed LLM runs are never cached, so a provider outage does not poison later requests. A rate-limited supporting GitHub request also aborts with `429` instead of caching an analysis built from partial repository signals.
 

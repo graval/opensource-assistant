@@ -100,6 +100,8 @@ These helpers are pure functions in `backend/insights.py`, so they are unit test
 - Caches analyses as `data/{owner}_{repo}__{model}__{level}__{prompt_version}.json`. Each key component is percent-encoded, so distinct model names cannot collide on one filename (and the result stays legal on Windows). A request without a model is keyed as `auto-<backend>`.
 - Every entry stores provenance: generation timestamp, prompt version, the cache-key model, the model that actually ran (`resolved_model`), and the upstream `pushed_at` it was built from.
 - An entry is served only if it is unexpired (`CACHE_TTL_SECONDS`, default 24h), matches the prompt version and cache key, and the upstream repository has not moved on. Each request makes one cheap metadata call to revalidate.
+- The same rules govern `GET /analyze/{owner}/{repo}`, which reads through `find_valid()` rather than the newest file: an entry that is expired, was written by an older prompt version, or cannot be tied to the current `pushed_at` is answered with `404`. Pre-provenance files are still readable, but only while their file age is inside the TTL and only under the `legacy` status.
+- Each cache-key component is percent-encoded with `_` escaped, so the filename is injective: owner `a_b` + repo `c` can never collide with owner `a` + repo `b_c`.
 - A rate-limited supporting request (README, CONTRIBUTING, license, issues, commits) surfaces as 429 and aborts the run, so an analysis built from partial signals is never generated or cached. Only a genuine 404 or transport failure degrades to an empty document.
 - Legacy `{owner}_{repo}.json` files still load through `GET /analyze/{owner}/{repo}` (schema backfill) but are never reused for new analyses because they carry no provenance.
 
@@ -166,7 +168,7 @@ The architecture follows SOLID standards to ensure maintainability and long-term
 
 ## 5. Security & Privacy
 
-1. **Zero Credential Storage**: GitHub tokens provided in the UI or retrieved from the Git Credential Manager are used in-memory for the duration of the request and are never written to disk or logged.
+1. **Zero Credential Storage**: GitHub tokens provided in the UI or retrieved from the Git Credential Manager are used in-memory for the duration of the request and are never written to disk or logged. They are accepted only in request bodies or the `X-GitHub-Token` header, never as a query parameter, so they cannot leak through browser history, proxy logs or `Referer` headers.
 2. **Local Inference**: Code analysis and LLM summarization happen entirely on the developer's machine through Ollama; no proprietary repository source is transmitted to third-party AI APIs unless `LLM_BACKEND=gemini` is explicitly configured.
 3. **Data Hygiene**: The `data/` directory caching analysis artifacts is excluded in `.gitignore` to prevent committing repository cache dumps or telemetry.
 4. **Restricted CORS**: Only localhost origins may call the API by default, so an arbitrary website (or a sandboxed page claiming the `null` origin) cannot POST a user's GitHub token to the local server. The UI is same-origin because FastAPI serves it; deployments override `ALLOWED_ORIGIN_REGEX` deliberately.

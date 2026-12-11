@@ -30,6 +30,11 @@ UPSTREAM_CHANGED = "upstream-changed"
 INVALID = "invalid"
 BYPASS = "bypass"
 
+# A file written before provenance existed. It cannot be validated against the
+# prompt version or the upstream state, so it is only served while its file age
+# is inside the TTL window and is reported with its own status.
+LEGACY = "legacy"
+
 
 @dataclass(frozen=True)
 class CacheLookup:
@@ -62,17 +67,30 @@ class AnalysisRepository:
     def _encode_component(value: str) -> str:
         """Injective, filesystem-safe encoding for one cache-key component.
 
-        Slugging with a regex is lossy: ``foo/bar`` and ``foo-bar`` would map to
-        the same filename, so one model could overwrite or read another model's
-        entry. Percent-encoding is reversible and leaves only characters that
-        are legal in Windows filenames. GitHub owner/repo names use a safe
-        subset, so their encoding is unchanged and legacy files still match.
+        Two things make the encoding unambiguous:
+
+        * Slugging with a regex is lossy (``foo/bar`` and ``foo-bar`` used to map
+          to the same filename), and percent-encoding is reversible while only
+          leaving characters that are legal in Windows filenames.
+        * ``quote`` leaves ``_`` untouched, but ``_`` is the component separator
+          below, so owner ``a_b`` + repo ``c`` would collide with owner ``a`` +
+          repo ``b_c``. Escaping it keeps the whole filename injective.
         """
 
-        return quote(str(value or ""), safe="") or "unknown"
+        encoded = quote(str(value or ""), safe="").replace("_", "%5F")
+        return encoded or "unknown"
 
     def repo_prefix(self, owner: str, repo: str) -> str:
         return f"{self._encode_component(owner)}_{self._encode_component(repo)}"
+
+    def _legacy_repo_prefix(self, owner: str, repo: str) -> str:
+        """Prefix used by cache files whose ``_`` separators were not escaped.
+
+        Only needed to keep reading files written before the owner/repo pair was
+        encoded unambiguously.
+        """
+
+        return f"{quote(str(owner or ''), safe='')}_{quote(str(repo or ''), safe='')}"
 
     def path_for(
         self, owner: str, repo: str, model: str, level: str, prompt_version: str
@@ -88,14 +106,17 @@ class AnalysisRepository:
         return os.path.join(self.data_dir, f"{filename}.json")
 
     def _repo_files(self, owner: str, repo: str) -> list:
-        prefix = self.repo_prefix(owner, repo)
         if not os.path.isdir(self.data_dir):
             return []
+        prefixes = (self.repo_prefix(owner, repo), self._legacy_repo_prefix(owner, repo))
         matches = []
-        for name in os.listdir(self.data_dir):
+        for name in sorted(os.listdir(self.data_dir)):
             if not name.endswith(".json"):
                 continue
-            if name == f"{prefix}.json" or name.startswith(f"{prefix}__"):
+            if any(
+                name == f"{prefix}.json" or name.startswith(f"{prefix}__")
+                for prefix in prefixes
+            ):
                 matches.append(os.path.join(self.data_dir, name))
         return matches
 
@@ -159,21 +180,99 @@ class AnalysisRepository:
     def find_latest(self, owner: str, repo: str) -> Optional[dict]:
         """Newest stored analysis for a repository, regardless of key."""
 
-        newest = None
-        newest_at = None
+        entries = self._repo_entries(owner, repo)
+        return entries[0][1] if entries else None
+
+    def find_valid(
+        self,
+        owner: str,
+        repo: str,
+        *,
+        prompt_version: str,
+        upstream_pushed_at: Optional[str] = None,
+    ) -> CacheLookup:
+        """Newest entry for a repository that still satisfies the cache contract.
+
+        ``find_latest`` answers "what do we have stored", which is not enough for
+        a read path: an expired or upstream-changed entry would otherwise be
+        served as ``cached: true`` forever. Entries are therefore checked here
+        exactly as :meth:`load` checks them, so the GET endpoint cannot bypass
+        TTL, prompt version or upstream revalidation.
+        """
+
+        for _, data in self._repo_entries(owner, repo):
+            if self._entry_is_current(
+                data, prompt_version=prompt_version, upstream_pushed_at=upstream_pushed_at
+            ):
+                return CacheLookup(data, HIT)
+
+        # Compatibility: pre-provenance files carry no schema, prompt version or
+        # upstream stamp, so the only signal left is file age.
+        for path, data in self._repo_entries(owner, repo):
+            if not self._is_legacy(data) or not self._file_is_fresh(path):
+                continue
+            return CacheLookup(data, LEGACY)
+
+        return CacheLookup(None, MISS)
+
+    # -------------------------------------------------------------- internals
+    def _repo_entries(self, owner: str, repo: str) -> list:
+        """Stored analyses for a repository, newest first."""
+
+        entries = []
         for path in self._repo_files(owner, repo):
             data = self._read(path)
             if data is None:
                 continue
-            cache = data.get("cache") or {}
-            stamp = _parse_timestamp(cache.get("generated_at")) or _parse_timestamp(
-                (data.get("last_fetched") or {}).get("iso")
-            )
-            if stamp is None:
-                stamp = datetime.fromtimestamp(os.path.getmtime(path), tz=timezone.utc)
-            if newest_at is None or stamp > newest_at:
-                newest, newest_at = data, stamp
-        return newest
+            entries.append((self._stamp(path, data), path, data))
+        entries.sort(key=lambda item: item[0], reverse=True)
+        return [(path, data) for _, path, data in entries]
+
+    def _stamp(self, path: str, data: dict) -> datetime:
+        cache = data.get("cache") or {}
+        stamp = _parse_timestamp(cache.get("generated_at")) or _parse_timestamp(
+            (data.get("last_fetched") or {}).get("iso")
+        )
+        return stamp or datetime.fromtimestamp(os.path.getmtime(path), tz=timezone.utc)
+
+    def _entry_is_current(
+        self,
+        data: dict,
+        *,
+        prompt_version: str,
+        upstream_pushed_at: Optional[str] = None,
+    ) -> bool:
+        cache = data.get("cache") or {}
+        if cache.get("schema_version") != CACHE_SCHEMA_VERSION:
+            return False
+        if cache.get("prompt_version") != prompt_version:
+            return False
+
+        generated_at = _parse_timestamp(cache.get("generated_at"))
+        if generated_at is None:
+            return False
+        age_seconds = (datetime.now(timezone.utc) - generated_at).total_seconds()
+        if self.ttl_seconds > 0 and age_seconds > self.ttl_seconds:
+            return False
+
+        if upstream_pushed_at and cache.get("source_pushed_at") != upstream_pushed_at:
+            # Missing or different upstream state: the entry cannot be proven
+            # current, so it must not be served.
+            return False
+        return True
+
+    @staticmethod
+    def _is_legacy(data: dict) -> bool:
+        cache = data.get("cache") or {}
+        return not cache.get("schema_version")
+
+    def _file_is_fresh(self, path: str) -> bool:
+        if self.ttl_seconds <= 0:
+            return True
+        age_seconds = datetime.now(timezone.utc) - datetime.fromtimestamp(
+            os.path.getmtime(path), tz=timezone.utc
+        )
+        return age_seconds.total_seconds() <= self.ttl_seconds
 
     # ------------------------------------------------------------------ write
     def save(

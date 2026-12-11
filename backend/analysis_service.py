@@ -11,8 +11,10 @@ import logging
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
+import httpx
+
 from .credentials import resolve_credential_async
-from .github_client import GitHubClient
+from .github_client import GitHubAPIError, GitHubClient
 from .insights import (
     detect_branching_and_conventions,
     evaluate_ai_policy,
@@ -180,12 +182,49 @@ class AnalysisService:
         return result
 
     async def get_cached(self, owner: str, repo: str) -> dict:
-        data = self.repository.find_latest(owner, repo)
-        if data is None:
-            raise LookupError(f"No cached analysis for {owner}/{repo}")
-        return self._as_cached(backfill_analysis(data, owner, repo))
+        """Serve the newest cached analysis that still satisfies the contract.
+
+        A cached read must not bypass TTL, prompt-version or upstream checks, so
+        the entry goes through ``AnalysisRepository.find_valid`` and is revalidated
+        against the live repository metadata (best effort: if GitHub is
+        unreachable the local checks still apply).
+        """
+
+        upstream_pushed_at = await self._current_pushed_at(owner, repo)
+        lookup = self.repository.find_valid(
+            owner,
+            repo,
+            prompt_version=PROMPT_VERSION,
+            upstream_pushed_at=upstream_pushed_at,
+        )
+        if lookup.data is None:
+            raise LookupError(
+                f"No current cached analysis for {owner}/{repo}; "
+                "POST /analyze to generate one"
+            )
+        return self._as_cached(backfill_analysis(lookup.data, owner, repo), lookup.status)
+
+    async def _current_pushed_at(self, owner: str, repo: str) -> Optional[str]:
+        """Latest upstream commit timestamp, or ``None`` when unavailable."""
+
+        credential = await resolve_credential_async(None)
+        github = self.github_factory(credential.token)
+        try:
+            repo_info = await github.get_repo(owner, repo)
+        except (GitHubAPIError, httpx.HTTPError) as exc:
+            # Offline or rate limited: fall back to the local checks only.
+            logger.info("Skipping upstream revalidation for %s/%s: %s", owner, repo, exc)
+            return None
+        return repo_info.get("pushed_at")
 
     # ---------------------------------------------------------------- private
+    @staticmethod
+    def _as_cached(data: dict, status: str = HIT) -> dict:
+        payload = dict(data)
+        payload["cached"] = True
+        payload["cache_status"] = status
+        return payload
+
     async def _generate(
         self, prompt: str, provider: LLMProvider, fallback_model: str
     ) -> tuple:
@@ -198,13 +237,6 @@ class AnalysisService:
             return str(exc), SUMMARY_UNAVAILABLE, fallback_model
 
         return summary, SUMMARY_OK, provider.model or fallback_model
-
-    @staticmethod
-    def _as_cached(data: dict) -> dict:
-        payload = dict(data)
-        payload["cached"] = True
-        payload["cache_status"] = HIT
-        return payload
 
 
 def backfill_analysis(data: dict, owner: str, repo: str) -> dict:
