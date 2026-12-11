@@ -297,10 +297,10 @@
                 <span id="rateLimitText">Checking rate limit...</span>
             </div>
 
-            <!-- Ollama status badge with active model -->
+            <!-- LLM status badge with active model -->
             <span class="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-3 py-1 rounded-full border border-emerald-200 dark:border-emerald-800/60 shadow-xs">
                 <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>Ollama (<span id="navModelName" class="font-bold font-mono">gemma4:12b</span>)</span>
+                <span><span id="navProviderName">LLM</span> (<span id="navModelName" class="font-bold font-mono">auto</span>)</span>
             </span>
 
             <!-- Demo Presentation Link -->
@@ -375,11 +375,18 @@
 
             <!-- Mode Selection & Inference Model Dropdown -->
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                <label class="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                    <input type="checkbox" id="expertMode" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-700 dark:bg-slate-800">
-                    <span class="font-semibold">Expert Mode</span>
-                    <span class="text-xs text-slate-500 dark:text-slate-400">(detailed architectural deep-dive)</span>
-                </label>
+                <div class="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
+                    <label class="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                        <input type="checkbox" id="expertMode" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-700 dark:bg-slate-800">
+                        <span class="font-semibold">Expert Mode</span>
+                        <span class="text-xs text-slate-500 dark:text-slate-400">(detailed architectural deep-dive)</span>
+                    </label>
+                    <label class="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer select-none" title="Ignore the local cache and re-run the analysis">
+                        <input type="checkbox" id="refreshMode" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-700 dark:bg-slate-800">
+                        <span class="font-semibold">Force Refresh</span>
+                        <span class="text-xs text-slate-500 dark:text-slate-400">(bypass cache)</span>
+                    </label>
+                </div>
 
                 <!-- Inference Model Dropdown -->
                 <div class="flex items-center gap-2">
@@ -389,8 +396,7 @@
                     </label>
                     <div class="relative">
                         <select id="modelSelect" class="appearance-none bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-1.5 pr-8 text-xs font-mono font-semibold focus:ring-2 focus:ring-indigo-500 outline-none transition cursor-pointer shadow-xs">
-                            <option value="gemma4:12b" selected>gemma4:12b (Default)</option>
-                            <option value="llama3.2:1b">llma3.2:1b</option>
+                            <option value="" selected>Auto-detect (backend default)</option>
                         </select>
                         <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-500 dark:text-slate-400">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
@@ -441,12 +447,12 @@
         </div>
         <div>
             <h3 class="text-base font-bold text-slate-900 dark:text-white mb-1.5">Analyzing Repository Signals</h3>
-            <p class="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">Fetching README, CONTRIBUTING guidelines, latest commit, and synthesizing advice with Ollama...</p>
+            <p class="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">Fetching README, CONTRIBUTING guidelines, latest commit, and synthesizing advice with <span id="loadingProviderName">the configured LLM</span>...</p>
         </div>
         <div class="flex items-center gap-3 text-xs font-mono text-slate-400 dark:text-slate-500">
             <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span> Repo signals</span>
             <span>•</span>
-            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-purple-500 animate-pulse"></span> Ollama LLM</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-purple-500 animate-pulse"></span> <span id="loadingProviderLabel">Configured LLM</span></span>
             <span>•</span>
             <span>~3-8s</span>
         </div>
@@ -676,9 +682,9 @@
                 <div class="flex items-center gap-2">
                     <span class="text-xs font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-200 dark:border-slate-700">
                         <span>Model:</span>
-                        <strong id="resultModelName" class="font-bold text-indigo-600 dark:text-indigo-400 font-mono">gemma4:12b</strong>
+                        <strong id="resultModelName" class="font-bold text-indigo-600 dark:text-indigo-400 font-mono">auto</strong>
                     </span>
-                    <span class="text-xs font-mono text-slate-400 dark:text-slate-500 hidden sm:inline">Ollama Inference</span>
+                    <span class="text-xs font-mono text-slate-400 dark:text-slate-500 hidden sm:inline"><span id="resultProviderName">Inference</span></span>
                 </div>
             </div>
             <div class="p-6 md:p-8">
@@ -926,25 +932,82 @@ if (tokenInput) {
     }
 }
 
-// Inference Model Dropdown setup
+// Inference Model Dropdown + backend badge setup
 const modelSelect = document.getElementById('modelSelect');
 const navModelName = document.getElementById('navModelName');
+const navProviderName = document.getElementById('navProviderName');
+const resultProviderName = document.getElementById('resultProviderName');
+const loadingProviderName = document.getElementById('loadingProviderName');
+const loadingProviderLabel = document.getElementById('loadingProviderLabel');
+
+function updateNavModel() {
+    if (navModelName && modelSelect) {
+        navModelName.textContent = modelSelect.value || 'auto';
+    }
+}
+
+function providerLabel(backend) {
+    const known = { ollama: 'Ollama', local: 'Ollama', gemini: 'Gemini' };
+    if (known[backend]) {
+        return known[backend];
+    }
+    return backend ? backend.charAt(0).toUpperCase() + backend.slice(1) : 'LLM';
+}
+
+function updateProviderLabels(backend) {
+    const label = providerLabel(backend);
+    if (navProviderName) navProviderName.textContent = label;
+    if (resultProviderName) resultProviderName.textContent = `${label} Inference`;
+    if (loadingProviderName) loadingProviderName.textContent = label;
+    if (loadingProviderLabel) loadingProviderLabel.textContent = `${label} LLM`;
+}
+
+async function loadBackendConfig() {
+    try {
+        const resp = await fetch(`${apiBase}/config`);
+        if (!resp.ok) {
+            return;
+        }
+        const config = await resp.json();
+        const backend = config.llm_backend || 'backend';
+        updateProviderLabels(backend);
+
+        if (!modelSelect) {
+            return;
+        }
+
+        const options = Array.isArray(config.model_options) ? config.model_options : [];
+        // Rebuild the list so backend-specific presets are never offered to a
+        // different backend (Ollama model names are not valid Gemini models).
+        modelSelect.innerHTML = '';
+        const auto = document.createElement('option');
+        auto.value = '';
+        auto.textContent = `Auto-detect (${backend} default)`;
+        modelSelect.appendChild(auto);
+        options.forEach((name) => {
+            const option = document.createElement('option');
+            option.value = name;
+            option.textContent = name;
+            modelSelect.appendChild(option);
+        });
+
+        const savedModel = localStorage.getItem('oss_model') || '';
+        const allowed = ['', ...options];
+        modelSelect.value = allowed.includes(savedModel) ? savedModel : '';
+    } catch (e) {
+        // Keep the neutral defaults when /config is unavailable.
+    } finally {
+        updateNavModel();
+    }
+}
 
 if (modelSelect) {
-    const savedModel = localStorage.getItem('oss_model');
-    if (savedModel && (savedModel === 'gemma4:12b' || savedModel === 'llama3.2:1b')) {
-        modelSelect.value = savedModel;
-    }
-    if (navModelName) {
-        navModelName.textContent = modelSelect.value;
-    }
     modelSelect.addEventListener('change', () => {
         localStorage.setItem('oss_model', modelSelect.value);
-        if (navModelName) {
-            navModelName.textContent = modelSelect.value;
-        }
+        updateNavModel();
     });
 }
+loadBackendConfig();
 
 // Quick Try Chips
 document.querySelectorAll('.quick-chip').forEach((chip) => {
@@ -990,8 +1053,11 @@ if (copyCommitShaBtn) {
 async function checkRateLimit() {
     try {
         const tok = (tokenInput ? tokenInput.value.trim() : '') || localStorage.getItem('github_token') || '';
-        const url = `${apiBase}/github/rate-limit` + (tok ? `?token=${encodeURIComponent(tok)}` : '');
-        const r = await fetch(url);
+        // The token travels in a header, never in the URL: query strings end up
+        // in browser history, proxy logs and Referer headers.
+        const r = await fetch(`${apiBase}/github/rate-limit`, {
+            headers: tok ? { 'X-GitHub-Token': tok } : {}
+        });
         if (r.ok) {
             const data = await r.json();
             const badge = document.getElementById('rateLimitBadge');
@@ -1025,7 +1091,8 @@ form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const url = document.getElementById('repoUrl').value.trim();
     const expert = document.getElementById('expertMode').checked;
-    const model = (modelSelect ? modelSelect.value : 'gemma4:12b');
+    const refresh = document.getElementById('refreshMode')?.checked || false;
+    const model = (modelSelect ? modelSelect.value : '');
     const token = (tokenInput ? tokenInput.value.trim() : '') || localStorage.getItem('github_token') || undefined;
 
     loading.classList.remove('hidden');
@@ -1038,7 +1105,7 @@ form.addEventListener('submit', async (e) => {
         const resp = await fetch(`${apiBase}/analyze`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ repo_url: url, expert: expert, github_token: token, model: model })
+            body: JSON.stringify({ repo_url: url, expert: expert, github_token: token, model: model, refresh: refresh })
         });
 
         if (!resp.ok) {
@@ -1066,7 +1133,7 @@ form.addEventListener('submit', async (e) => {
 // ==========================================
 function renderResult(data) {
     // 0. Update Model Used Badge
-    const modelUsed = data.model_used || (modelSelect ? modelSelect.value : 'gemma4:12b');
+    const modelUsed = data.model_used || (modelSelect && modelSelect.value) || 'auto';
     const resultModelBadge = document.getElementById('resultModelName');
     if (resultModelBadge) {
         resultModelBadge.textContent = modelUsed;
@@ -1082,7 +1149,8 @@ function renderResult(data) {
 
     // Last Fetched Date, Time & Commit
     const lastFetched = data.last_fetched?.formatted || (data.last_fetched?.iso ? new Date(data.last_fetched.iso).toLocaleString() : 'Just now');
-    document.getElementById('resultLastFetched').textContent = lastFetched;
+    const cachedLabel = data.cached ? ' (cached)' : '';
+    document.getElementById('resultLastFetched').textContent = lastFetched + cachedLabel;
 
     const commit = data.latest_commit || {};
     const commitSha = commit.short_sha || (commit.sha ? commit.sha.substring(0, 7) : 'N/A');
