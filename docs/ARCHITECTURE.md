@@ -97,10 +97,13 @@ These helpers are pure functions in `backend/insights.py`, so they are unit test
 - `backend/llm/factory.py` is the only place that knows which backend is active, so adding a provider does not touch routes. It also exposes the active backend and its default model to `/config`, which the UI uses to offer only compatible model names.
 
 ### 2.6 Persistence Layer (`data/`)
+
+> Note: revalidation failures are treated as information, not unavailability. A GitHub `404` (repository gone or private) or `429` (quota spent) propagates to the caller with the same status the POST path would return, so cached data is not silently served for a repository that is no longer verified. Only transport failures (offline, timeout) fall back to the local TTL and key checks.
 - Caches analyses as `data/{owner}_{repo}__{model}__{level}__{prompt_version}.json`. Each key component is percent-encoded, so distinct model names cannot collide on one filename (and the result stays legal on Windows). A request without a model is keyed as `auto-<backend>`.
 - Every entry stores provenance: generation timestamp, prompt version, the cache-key model, the model that actually ran (`resolved_model`), and the upstream `pushed_at` it was built from.
 - An entry is served only if it is unexpired (`CACHE_TTL_SECONDS`, default 24h), matches the prompt version and cache key, and the upstream repository has not moved on. Each request makes one cheap metadata call to revalidate.
 - The same rules govern `GET /analyze/{owner}/{repo}`, which reads through `find_valid()` rather than the newest file: an entry that is expired, was written by an older prompt version, or cannot be tied to the current `pushed_at` is answered with `404`. Pre-provenance files are still readable, but only while their file age is inside the TTL and only under the `legacy` status.
+- Ownership is verified against the payload's own `repo` block, not just the filename: a legacy filename such as `a_b_c` can belong to `a_b/c` or `a/b_c`, and a file that records no repository is never served.
 - Each cache-key component is percent-encoded with `_` escaped, so the filename is injective: owner `a_b` + repo `c` can never collide with owner `a` + repo `b_c`.
 - A rate-limited supporting request (README, CONTRIBUTING, license, issues, commits) surfaces as 429 and aborts the run, so an analysis built from partial signals is never generated or cached. Only a genuine 404 or transport failure degrades to an empty document.
 - Legacy `{owner}_{repo}.json` files still load through `GET /analyze/{owner}/{repo}` (schema backfill) but are never reused for new analyses because they carry no provenance.

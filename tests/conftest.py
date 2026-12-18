@@ -82,6 +82,8 @@ class FakeGitHub:
         self.requests.append({"path": path, "headers": dict(request.headers)})
 
         if path in self.overrides:
+            # Either a ready-made response or a coroutine the test wants the
+            # transport to raise from (transport-failure simulation).
             return self.overrides[path]
         if path == "/rate_limit":
             return httpx.Response(200, json={"rate": self.rate})

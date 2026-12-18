@@ -14,7 +14,7 @@ from typing import Callable, Optional
 import httpx
 
 from .credentials import resolve_credential_async
-from .github_client import GitHubAPIError, GitHubClient
+from .github_client import GitHubClient
 from .insights import (
     detect_branching_and_conventions,
     evaluate_ai_policy,
@@ -205,14 +205,20 @@ class AnalysisService:
         return self._as_cached(backfill_analysis(lookup.data, owner, repo), lookup.status)
 
     async def _current_pushed_at(self, owner: str, repo: str) -> Optional[str]:
-        """Latest upstream commit timestamp, or ``None`` when unavailable."""
+        """Latest upstream commit timestamp, or ``None`` when it cannot be reached.
+
+        A GitHub API failure is information, not unavailability: a 404 means the
+        repository is gone or private, and a 429 means the quota is spent. Both
+        propagate (matching ``POST /analyze``) instead of silently serving cached
+        data for a repository that may no longer be accessible. Only a transport
+        failure - offline, DNS, timeout - degrades to the local checks.
+        """
 
         credential = await resolve_credential_async(None)
         github = self.github_factory(credential.token)
         try:
             repo_info = await github.get_repo(owner, repo)
-        except (GitHubAPIError, httpx.HTTPError) as exc:
-            # Offline or rate limited: fall back to the local checks only.
+        except httpx.HTTPError as exc:
             logger.info("Skipping upstream revalidation for %s/%s: %s", owner, repo, exc)
             return None
         return repo_info.get("pushed_at")

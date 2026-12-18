@@ -344,6 +344,54 @@ async def test_get_cached_rejects_an_entry_without_upstream_state(client, reposi
     assert resp.status_code == 404
 
 
+async def test_get_cached_propagates_a_rate_limit(client, fake_github):
+    """A spent quota must not fall back to serving cached data."""
+
+    await client.post("/analyze", json=analyze_body())
+    fake_github.overrides["/repos/octocat/Hello-World"] = httpx.Response(
+        403,
+        headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1767225600"},
+        json={"message": "API rate limit exceeded"},
+    )
+
+    resp = await client.get("/analyze/octocat/Hello-World")
+
+    assert resp.status_code == 429
+    assert "rate limit" in resp.json()["detail"].lower()
+
+
+async def test_get_cached_refuses_an_inaccessible_repository(client, fake_github):
+    """A deleted or private repository must not keep serving cached data."""
+
+    await client.post("/analyze", json=analyze_body())
+    fake_github.overrides["/repos/octocat/Hello-World"] = httpx.Response(
+        404, json={"message": "Not Found"}
+    )
+
+    resp = await client.get("/analyze/octocat/Hello-World")
+
+    assert resp.status_code == 404
+    assert "not found" in resp.json()["detail"].lower()
+
+
+async def test_get_cached_serves_cache_when_github_is_unreachable(client, fake_github):
+    """Only a transport failure falls back to the local checks."""
+
+    await client.post("/analyze", json=analyze_body())
+
+    async def refused(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    # A coroutine stands in for a transport failure rather than an HTTP reply.
+    fake_github.overrides["/repos/octocat/Hello-World"] = refused(None)
+
+    resp = await client.get("/analyze/octocat/Hello-World")
+
+    assert resp.status_code == 200
+    assert resp.json()["cached"] is True
+    assert resp.json()["cache_status"] == "hit"
+
+
 async def test_legacy_cache_is_backfilled_but_not_reused(client, repository, provider):
     legacy = {
         "repo": {

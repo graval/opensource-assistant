@@ -48,6 +48,16 @@ def entry(generated_at=None, pushed_at="2026-01-01T00:00:00Z", **cache_overrides
     }
 
 
+def legacy(summary: str, full_name: str = "octocat/Hello-World") -> dict:
+    """A pre-provenance file: no ``cache`` block, only a repository identity."""
+
+    return {
+        "summary": summary,
+        "repo": {"owner": full_name.split("/")[0], "name": full_name.split("/")[1], "full_name": full_name},
+        "last_fetched": {"iso": "", "formatted": "old"},
+    }
+
+
 def write(repo: AnalysisRepository, payload: dict, name: Optional[str] = None) -> str:
     path = os.path.join(
         repo.data_dir,
@@ -103,12 +113,71 @@ def test_underscore_is_not_a_shared_cache_separator(tmp_path):
 
 def test_repo_files_only_match_the_requested_repository(tmp_path):
     repo = make_repo(tmp_path)
-    repo.save("a_b", "c", {"summary": "x"}, model="m", level="entry", prompt_version=PROMPT_VERSION)
-    repo.save("a", "b_c", {"summary": "y"}, model="m", level="entry", prompt_version=PROMPT_VERSION)
+    repo.save(
+        "a_b",
+        "c",
+        {"summary": "x", "repo": {"full_name": "a_b/c"}},
+        model="m",
+        level="entry",
+        prompt_version=PROMPT_VERSION,
+    )
+    repo.save(
+        "a",
+        "b_c",
+        {"summary": "y", "repo": {"full_name": "a/b_c"}},
+        model="m",
+        level="entry",
+        prompt_version=PROMPT_VERSION,
+    )
 
     assert len(repo._repo_files("a_b", "c")) == 1
     assert repo.find_latest("a_b", "c")["summary"] == "x"
     assert repo.find_latest("a", "b_c")["summary"] == "y"
+
+
+def test_ambiguous_legacy_file_is_attributed_by_payload(tmp_path):
+    """`a_b_c.json` can belong to `a_b/c` or `a/b_c`: the payload decides."""
+
+    repo = make_repo(tmp_path)
+    write(
+        repo,
+        {
+            "summary": "from-a_b/c",
+            "repo": {"owner": "a_b", "name": "c", "full_name": "a_b/c"},
+            "last_fetched": {"iso": "", "formatted": "old"},
+        },
+        name="a_b_c.json",
+    )
+
+    assert repo.find_valid("a_b", "c", prompt_version=PROMPT_VERSION).data["summary"] == "from-a_b/c"
+    assert repo.find_valid("a", "b_c", prompt_version=PROMPT_VERSION).status == MISS
+
+
+def test_legacy_file_without_repository_block_is_refused(tmp_path):
+    """A file that cannot identify its repository is never served."""
+
+    repo = make_repo(tmp_path)
+    write(repo, {"summary": "orphan", "last_fetched": {"iso": "", "formatted": "old"}},
+          name="octocat_Hello-World.json")
+
+    assert repo.find_valid("octocat", "Hello-World", prompt_version=PROMPT_VERSION).status == MISS
+
+
+def test_legacy_ownership_check_is_case_insensitive(tmp_path):
+    repo = make_repo(tmp_path)
+    write(
+        repo,
+        {
+            "summary": "mixed case",
+            "repo": {"full_name": "OctoCat/Hello-World"},
+            "last_fetched": {"iso": "", "formatted": "old"},
+        },
+        name="octocat_Hello-World.json",
+    )
+
+    result = repo.find_valid("octocat", "Hello-World", prompt_version=PROMPT_VERSION)
+    assert result.status == LEGACY
+    assert result.data["summary"] == "mixed case"
 
 
 def test_cache_key_separates_model_level_and_version(tmp_path):
@@ -310,8 +379,7 @@ def test_find_valid_rejects_a_stale_prompt_version(tmp_path):
 
 def test_find_valid_serves_a_recent_legacy_file_as_legacy(tmp_path):
     repo = make_repo(tmp_path)
-    write(repo, {"summary": "old", "last_fetched": {"iso": "", "formatted": "old"}},
-          name="octocat_Hello-World.json")
+    write(repo, legacy("old"), name="octocat_Hello-World.json")
 
     result = repo.find_valid("octocat", "Hello-World", prompt_version=PROMPT_VERSION)
 
@@ -321,11 +389,7 @@ def test_find_valid_serves_a_recent_legacy_file_as_legacy(tmp_path):
 
 def test_find_valid_rejects_an_expired_legacy_file(tmp_path):
     repo = make_repo(tmp_path, ttl_seconds=60)
-    path = write(
-        repo,
-        {"summary": "old", "last_fetched": {"iso": "", "formatted": "old"}},
-        name="octocat_Hello-World.json",
-    )
+    path = write(repo, legacy("old"), name="octocat_Hello-World.json")
     # File age, not content, is the only freshness signal for a legacy file.
     stamp = (datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()
     os.utime(path, (stamp, stamp))
@@ -337,8 +401,7 @@ def test_find_valid_rejects_an_expired_legacy_file(tmp_path):
 
 def test_find_valid_prefers_current_entries_over_a_legacy_file(tmp_path):
     repo = make_repo(tmp_path)
-    write(repo, {"summary": "legacy", "last_fetched": {"iso": "", "formatted": "old"}},
-          name="octocat_Hello-World.json")
+    write(repo, legacy("legacy"), name="octocat_Hello-World.json")
     write(repo, entry(generated_at=datetime.now(timezone.utc) - timedelta(minutes=1)))
 
     result = repo.find_valid("octocat", "Hello-World", prompt_version=PROMPT_VERSION)

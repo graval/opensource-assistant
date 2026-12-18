@@ -217,16 +217,46 @@ class AnalysisRepository:
 
     # -------------------------------------------------------------- internals
     def _repo_entries(self, owner: str, repo: str) -> list:
-        """Stored analyses for a repository, newest first."""
+        """Stored analyses for this repository, newest first."""
 
         entries = []
         for path in self._repo_files(owner, repo):
             data = self._read(path)
-            if data is None:
+            # A matching filename is not proof of ownership: files written
+            # before the owner/repo pair was escaped share a prefix with other
+            # repositories, so the payload's own repository block decides.
+            if data is None or not self._belongs_to(data, owner, repo):
                 continue
             entries.append((self._stamp(path, data), path, data))
         entries.sort(key=lambda item: item[0], reverse=True)
         return [(path, data) for _, path, data in entries]
+
+    @staticmethod
+    def _belongs_to(data: dict, owner: str, repo: str) -> bool:
+        """Whether a stored entry records the requested repository.
+
+        ``a_b_c`` can be the pre-escape name of ``a_b``/``c`` or of ``a``/``b_c``,
+        so the filename alone cannot attribute a legacy file. A file that does
+        not record which repository it belongs to cannot be attributed at all
+        and is never served.
+        """
+
+        block = data.get("repo")
+        if not isinstance(block, dict):
+            return False
+
+        full_name = block.get("full_name")
+        if full_name:
+            return str(full_name).casefold() == f"{owner}/{repo}".casefold()
+
+        stored_owner = block.get("owner")
+        stored_repo = block.get("name")
+        if stored_owner and stored_repo:
+            return (
+                str(stored_owner).casefold() == owner.casefold()
+                and str(stored_repo).casefold() == repo.casefold()
+            )
+        return False
 
     def _stamp(self, path: str, data: dict) -> datetime:
         cache = data.get("cache") or {}
