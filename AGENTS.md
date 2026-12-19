@@ -107,3 +107,4 @@ When executing autonomous development tasks:
   - Malformed GitHub URLs (`400 Bad Request`).
   - Model timeout or connection failure (graceful fallback message).
 - For automated testing, use `pytest` with `pytest-asyncio` and `httpx.AsyncClient`. Mock external network calls to GitHub and Ollama.
+- The suite lives in `tests/` and runs fully offline: `tests/conftest.py` provides a fake GitHub transport and a fake `LLMProvider`. Extend those instead of adding real network calls, and keep cache/auth tests isolated with `tmp_path`.
